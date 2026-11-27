@@ -2,87 +2,191 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <strings.h>
+#include <unistd.h>
 
-// --- Replicated Constants from BLEHandler.h ---
-#define MAX_SAVED_DEVICES 3
-#define MAC_STR_LEN       18
-#define TRUE              1
-#define FALSE             0
+#include "BLEHandler.h"
+#include "IncidentManager.h"
+#include "Nanopb/pb_encode.h"
+#include "IBDC_v0.3.2.pb.h"
 
-// --- Globals under test ---
-char recentDevices[MAX_SAVED_DEVICES][MAC_STR_LEN];
-int savedDeviceCount = 0;
-uint8_t deviceConnected = FALSE;
-uint8_t deviceReady = FALSE;
+#define TEST_Q_CAP 10
 
-// --- Mocked save function matching BLEHandler.cpp logic ---
-void mock_save_device_address(const char* macAddr) {
-  if (macAddr == NULL || macAddr[0] == '\0') return;
+typedef struct {
+  uint16_t len;
+  uint8_t data[512];
+} TestBleIncomingPacket;
 
-  int existingIdx = -1;
-  for (int i = 0; i < MAX_SAVED_DEVICES; i++) {
-    if (strcasecmp(recentDevices[i], macAddr) == 0) {
-      existingIdx = i;
-      break;
-    }
-  }
+typedef struct {
+  TestBleIncomingPacket items[TEST_Q_CAP];
+  size_t head;
+  size_t tail;
+  size_t count;
+} FakeCmdQueue;
 
-  int shiftEnd = (existingIdx != -1) ? existingIdx : (MAX_SAVED_DEVICES - 1);
-  for (int i = shiftEnd; i > 0; i--) {
-    memcpy(recentDevices[i], recentDevices[i - 1], MAC_STR_LEN);
-  }
-  snprintf(recentDevices[0], MAC_STR_LEN, "%s", macAddr);
+typedef struct {
+  PendingImageRequest items[TEST_Q_CAP];
+  size_t head;
+  size_t tail;
+  size_t count;
+} FakeImgQueue;
 
-  if (existingIdx == -1 && savedDeviceCount < MAX_SAVED_DEVICES) {
-    savedDeviceCount++;
+extern QueueHandle_t bleCmdQueue;
+extern uint8_t notificationsEnabled;
+extern char recentDevices[MAX_SAVED_DEVICES][MAC_STR_LEN];
+extern int savedDeviceCount;
+
+static FakeCmdQueue g_cmd_q;
+static FakeImgQueue g_img_q;
+static int g_fake_mutex = 0;
+static char g_last_ble_log[512];
+static int g_ble_log_calls = 0;
+
+extern "C" void serial_print(const char* str) {
+  g_ble_log_calls++;
+  if (str) {
+    snprintf(g_last_ble_log, sizeof(g_last_ble_log), "%s", str);
+  } else {
+    g_last_ble_log[0] = '\0';
   }
 }
 
-void reset_ble_test_state(void) {
+static int cmd_q_push(FakeCmdQueue* q, const TestBleIncomingPacket* pkt) {
+  if (q->count >= TEST_Q_CAP) return 0;
+  q->items[q->tail] = *pkt;
+  q->tail = (q->tail + 1) % TEST_Q_CAP;
+  q->count++;
+  return 1;
+}
+
+static int img_q_pop(FakeImgQueue* q, PendingImageRequest* out) {
+  if (q->count == 0) return 0;
+  *out = q->items[q->head];
+  q->head = (q->head + 1) % TEST_Q_CAP;
+  q->count--;
+  return 1;
+}
+
+static void set_ble_state(uint8_t connected, uint8_t ready, uint8_t notify_on) {
+  deviceConnected = connected;
+  deviceReady = ready;
+  notificationsEnabled = notify_on;
+}
+
+static void ble_setup(void) {
+  memset(&g_cmd_q, 0, sizeof(g_cmd_q));
+  memset(&g_img_q, 0, sizeof(g_img_q));
+  g_fake_mutex = 0;
+  g_ble_log_calls = 0;
+  g_last_ble_log[0] = '\0';
+
   savedDeviceCount = 0;
-  for (int i = 0; i < MAX_SAVED_DEVICES; i++) {
-    recentDevices[i][0] = '\0';
+  memset(recentDevices, 0, sizeof(recentDevices));
+  set_ble_state(FALSE, FALSE, FALSE);
+
+  bleCmdQueue = (QueueHandle_t)&g_cmd_q;
+  bleImageReqQueue = (QueueHandle_t)&g_img_q;
+  incidentMutex = (SemaphoreHandle_t)&g_fake_mutex;
+}
+
+static void ble_teardown(void) {
+  set_ble_state(FALSE, FALSE, FALSE);
+  bleCmdQueue = NULL;
+  bleImageReqQueue = NULL;
+}
+
+static uint8_t push_app_cmd(const IDBC_AppToDevice* cmd) {
+  TestBleIncomingPacket pkt;
+  memset(&pkt, 0, sizeof(pkt));
+
+  pb_ostream_t stream = pb_ostream_from_buffer(pkt.data, sizeof(pkt.data));
+  if (!pb_encode(&stream, IDBC_AppToDevice_fields, cmd)) {
+    return FALSE;
   }
-  deviceConnected = FALSE;
-  deviceReady = FALSE;
+  pkt.len = (uint16_t)stream.bytes_written;
+  return (uint8_t)cmd_q_push(&g_cmd_q, &pkt);
 }
 
+static void create_incident_fixture(const char* folder_path, uint32_t event_id,
+                                    uint32_t img_count, const char* img_name,
+                                    const char* csv_line) {
+  char cmd[600];
+  snprintf(cmd, sizeof(cmd), "mkdir -p \"%s\"", folder_path);
+  TEST_ASSERT_EQUAL_INT(0, system(cmd));
 
-// --- Test Cases ---
+  if (csv_line) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/data.csv", folder_path);
+    FILE* f = fopen(path, "w");
+    TEST_ASSERT_NOT_NULL(f);
+    fputs(csv_line, f);
+    fclose(f);
+  }
+
+  if (img_name) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/%s", folder_path, img_name);
+    FILE* f = fopen(path, "wb");
+    TEST_ASSERT_NOT_NULL(f);
+    fputs("fake_jpeg_bytes", f);
+    fclose(f);
+  }
+
+  IncidentNode* node = (IncidentNode*)calloc(1, sizeof(IncidentNode));
+  TEST_ASSERT_NOT_NULL(node);
+  node->eventId = event_id;
+  snprintf(node->folderPath, MAX_PATH_LEN, "%s", folder_path);
+  node->imageCount = img_count;
+  node->active = TRUE;
+  node->next = pendingIncidentsHead;
+  pendingIncidentsHead = node;
+}
+
+static void cleanup_incidents_and_dir(const char* root_dir) {
+  IncidentNode* curr = pendingIncidentsHead;
+  while (curr) {
+    IncidentNode* next = curr->next;
+    free(curr);
+    curr = next;
+  }
+  pendingIncidentsHead = NULL;
+
+  if (root_dir && root_dir[0] != '\0') {
+    char cmd[600];
+    snprintf(cmd, sizeof(cmd), "rm -rf \"%s\"", root_dir);
+    (void)system(cmd);
+  }
+}
+
 extern "C" {
-  void test_fifo_device_storage_limit(void);
-  void test_duplicate_device_deduplication(void);
+  void test_ble_device_update_order(void);
+  void test_ble_failed_or_not_ready_connection_states(void);
+  void test_ble_proto_image_transfer_request(void);
+  void test_ble_proto_event_info_request(void);
+  void test_ble_proto_bad_packet(void);
+  void test_ble_proto_event_transfer_ack(void);
 }
 
-void test_fifo_device_storage_limit(void) {
-  reset_ble_test_state();
-  mock_save_device_address("AA:BB:CC:DD:EE:01");
-  mock_save_device_address("AA:BB:CC:DD:EE:02");
-  mock_save_device_address("AA:BB:CC:DD:EE:03");
+void test_ble_device_update_order(void) {
+  ble_setup();
 
+  save_device_address("AA:BB:CC:DD:EE:01");
+  save_device_address("AA:BB:CC:DD:EE:02");
+  save_device_address("AA:BB:CC:DD:EE:03");
   TEST_ASSERT_EQUAL_INT(3, savedDeviceCount);
-  // Most recent should be at index 0
   TEST_ASSERT_EQUAL_STRING("AA:BB:CC:DD:EE:03", recentDevices[0]);
 
-  // Adding a 4th device should roll out the oldest ("AA:BB:CC:DD:EE:01")
-  mock_save_device_address("AA:BB:CC:DD:EE:04");
-  
+  save_device_address("AA:BB:CC:DD:EE:01");
+  TEST_ASSERT_EQUAL_INT(3, savedDeviceCount);
+  TEST_ASSERT_EQUAL_STRING("AA:BB:CC:DD:EE:01", recentDevices[0]);
+  TEST_ASSERT_EQUAL_STRING("AA:BB:CC:DD:EE:03", recentDevices[1]);
+
+  save_device_address("AA:BB:CC:DD:EE:04");
   TEST_ASSERT_EQUAL_INT(3, savedDeviceCount);
   TEST_ASSERT_EQUAL_STRING("AA:BB:CC:DD:EE:04", recentDevices[0]);
-  TEST_ASSERT_EQUAL_STRING("AA:BB:CC:DD:EE:03", recentDevices[1]);
-  TEST_ASSERT_EQUAL_STRING("AA:BB:CC:DD:EE:02", recentDevices[2]);
+
+  ble_teardown();
 }
 
-void test_duplicate_device_deduplication(void) {
-  reset_ble_test_state();
-  mock_save_device_address("11:22:33:44:55:66");
-  mock_save_device_address("77:88:99:AA:BB:CC");
-
-  // Re-adding the older device should bubble it to index 0 without increasing count
-  mock_save_device_address("11:22:33:44:55:66");
-
-  TEST_ASSERT_EQUAL_INT(2, savedDeviceCount);
-  TEST_ASSERT_EQUAL_STRING("11:22:33:44:55:66", recentDevices[0]);
-  TEST_ASSERT_EQUAL_STRING("77:88:99:AA:BB:CC", recentDevices[1]);
-}
+void test_ble_failed_or_not_ready_connection_states(void) {
