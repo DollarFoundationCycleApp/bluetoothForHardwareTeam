@@ -214,7 +214,7 @@ uint8_t *photo_capture(size_t *outLen) {
     fb = esp_camera_fb_get();
   }
   if (!fb) {
-    writeLog(millis(), "ERR", "camera frame buffer unavailable");
+    writeLog(millis(), "ERR", "camera frame buffer unavailable"); // this is one of the reasons for the empty recordedData
     *outLen = 0;
     return nullptr;
   }
@@ -400,7 +400,7 @@ void storageTask(void *pvParameters) {
           chunkMsmtCount      = 0;
           lastPeriodicPhotoMs = cmd.chunkStart.timestamp;
           if (!chunkPhotoBuf) {
-            writeLog(cmd.chunkStart.timestamp, "ERR", "chunk-start photo capture failed");
+            writeLog(cmd.chunkStart.timestamp, "ERR", "chunk-start photo capture failed"); // other reason for empty recordedData at start
           }
 
           // Clear any leftover potential photo from a previous chunk
