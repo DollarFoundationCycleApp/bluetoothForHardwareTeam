@@ -60,6 +60,7 @@ static void free_all_incident_nodes(void) {
 static void incident_mgr_setup(void) {
     serial_call_count = 0;
     last_serial_msg[0] = '\0';
+    mock_semphr_locked = 0;
 
     free_all_incident_nodes();
     remove_dir_recursive(INCIDENT_TEST_ROOT);
@@ -195,7 +196,7 @@ void test_mutex_lock_failure_prevents_unsafe_list_access(void) {
 void test_remove_dir_recursive_removes_files_and_subfolders(void) {
     incident_mgr_setup();
 
-    char subDir[256], csvFile[256], jpgFile[256];
+    char subDir[512], csvFile[512], jpgFile[512];
     snprintf(subDir, sizeof(subDir), "%s/incident42/extra", INCIDENT_TEST_ROOT);
     snprintf(csvFile, sizeof(csvFile), "%s/incident42/data.csv", INCIDENT_TEST_ROOT);
     snprintf(jpgFile, sizeof(jpgFile), "%s/incident42/extra/image-start-1200ms.jpg", INCIDENT_TEST_ROOT);
@@ -260,7 +261,7 @@ void test_get_ms_from_image_title_invalid_and_overflow_cases(void) {
 void test_parse_incident_metadata_and_scan_directory(void) {
     incident_mgr_setup();
 
-    char folder[256], csvPath[256], imgPath[256];
+    char folder[512], csvPath[512], imgPath[512];
     snprintf(folder, sizeof(folder), "%s/incident_meta", INCIDENT_TEST_ROOT);
     snprintf(csvPath, sizeof(csvPath), "%s/data.csv", folder);
     snprintf(imgPath, sizeof(imgPath), "%s/image-start-500ms.jpg", folder);

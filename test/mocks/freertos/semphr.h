@@ -5,7 +5,7 @@
 
 typedef void* SemaphoreHandle_t;
 
-extern int mock_semphr_locked;
+static int mock_semphr_locked = 0;
 
 static inline BaseType_t xSemaphoreTake(SemaphoreHandle_t mutex, TickType_t blockTime) {
     (void)blockTime;
