@@ -10,14 +10,13 @@
 #include <unistd.h>
 
 #define TAG "INCIDENT_MANAGER"
-#define CSV_MATCH_TOLERANCE_MS 100   // rows are ~20-55 ms apart
-extern void serial_print(const char* str);
+#define CSV_MATCH_TOLERANCE_MS 100 // rows are ~20-55 ms apart
+extern void serial_print(const char *str);
 
 // Global Linked List Head Pointer
-IncidentNode* pendingIncidentsHead = NULL;
+IncidentNode *pendingIncidentsHead = NULL;
 
-extern void serial_print(const char* str); // update this before prod
-
+extern void serial_print(const char *str); // update this before prod
 
 /**
  * Helper function to securely build child paths without buffer overflow or truncation
@@ -56,11 +55,11 @@ static uint8_t build_child_path(char *dest, size_t dest_size, const char *parent
 /**
  * Internal helper to safely insert or queue an incident node with a cached image count
  */
-static void add_incident_to_list(uint32_t eventId, const char* fullPath, uint32_t imageCount) {
+static void add_incident_to_list(uint32_t eventId, const char *fullPath, uint32_t imageCount) {
   // try to grab the mutex, but 50ms timeout to prevent deadlock
   if (incidentMutex && xSemaphoreTake(incidentMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
     uint8_t alreadyExists = FALSE;
-    IncidentNode* current = pendingIncidentsHead;
+    IncidentNode *current = pendingIncidentsHead;
 
     // check for duplicate before allocating a new node
     while (current != NULL) {
@@ -72,19 +71,20 @@ static void add_incident_to_list(uint32_t eventId, const char* fullPath, uint32_
     }
 
     if (alreadyExists == FALSE) {
-      IncidentNode* newNode = (IncidentNode*)malloc(sizeof(IncidentNode));
+      IncidentNode *newNode = (IncidentNode *)malloc(sizeof(IncidentNode));
       if (newNode != NULL) {
         newNode->eventId = eventId;
         snprintf(newNode->folderPath, MAX_PATH_LEN, "%s", fullPath);
         newNode->imageCount = imageCount;
         newNode->active = TRUE;
-        
+
         //prepend to the linked list for simplicity (FIFO order is not critical here)
         newNode->next = pendingIncidentsHead;
         pendingIncidentsHead = newNode;
 
         // log it for visibility
-        ESP_LOGI(TAG, "Queued incident folder: %s [EventId: %lu, Images: %lu]", fullPath, eventId, (unsigned long)imageCount);
+        ESP_LOGI(TAG, "Queued incident folder: %s [EventId: %lu, Images: %lu]", fullPath, eventId,
+                 (unsigned long)imageCount);
       } else {
         // log failure for development
         ESP_LOGE(TAG, "Malloc failed for new incident node!");
@@ -98,7 +98,7 @@ static void add_incident_to_list(uint32_t eventId, const char* fullPath, uint32_
 /**
  * Scan and populate the linked list queue from SD card using POSIX VFS
  */
-void queue_incident_folders(const char* baseFolderPath) {
+void queue_incident_folders(const char *baseFolderPath) {
   DIR *dir = opendir(baseFolderPath);
   if (dir == NULL) {
     ESP_LOGW(TAG, "Failed to open base folder for scanning: %s", baseFolderPath);
@@ -117,7 +117,7 @@ void queue_incident_folders(const char* baseFolderPath) {
     if (strncasecmp(entry->d_name, "incident", 8) == 0) {
       char fullPath[MAX_PATH_LEN];
       if (build_child_path(fullPath, sizeof(fullPath), baseFolderPath, entry->d_name)) {
-        
+
         DIR *subDir = opendir(fullPath);
         if (subDir != NULL) {
           // Count images once during startup scan (avoiding runtime SD locks)
@@ -131,7 +131,7 @@ void queue_incident_folders(const char* baseFolderPath) {
             }
           }
           closedir(subDir);
-          
+
           // Parse the trailing digits for event id #
           uint32_t eventId = (uint32_t)strtoul(entry->d_name + 8, NULL, 10);
           add_incident_to_list(eventId, fullPath, imgCount);
@@ -152,8 +152,8 @@ uint8_t remove_incident_node(uint32_t event_id) {
   uint8_t removed = FALSE;
   // grab mutex, 100 ms timeout to prevent deadlocks
   if (incidentMutex && xSemaphoreTake(incidentMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-    IncidentNode* current = pendingIncidentsHead;
-    IncidentNode* prev = NULL;
+    IncidentNode *current = pendingIncidentsHead;
+    IncidentNode *prev = NULL;
 
     while (current != NULL) {
       if (current->eventId == event_id) {
@@ -184,10 +184,10 @@ uint8_t remove_incident_node(uint32_t event_id) {
 void refresh_list(void) {
   // gather the mutex
   if (incidentMutex && xSemaphoreTake(incidentMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-    IncidentNode* current = pendingIncidentsHead;
+    IncidentNode *current = pendingIncidentsHead;
     // clear all of the incidents from the list
     while (current != NULL) {
-      IncidentNode* nextNode = current->next;
+      IncidentNode *nextNode = current->next;
       free(current);
       current = nextNode;
     }
@@ -195,11 +195,11 @@ void refresh_list(void) {
     // free the mutex
     xSemaphoreGive(incidentMutex);
   }
-  
+
   //attempt to queue in all the forms we've found for the root of sd card.
   queue_incident_folders("/sd");
   vTaskDelay(pdMS_TO_TICKS(10));
-  
+
   if (get_pending_incident_count() == 0) {
     queue_incident_folders("./");
   }
@@ -214,14 +214,14 @@ void refresh_list(void) {
 /**
 * Helper to find target folder path by event ID from the linked list
 */
-const char* find_target_path(uint32_t event_id) {
+const char *find_target_path(uint32_t event_id) {
   // prep the buffer
   static char targetBuffer[MAX_PATH_LEN];
   targetBuffer[0] = '\0';
 
   // snag the mutex so it doesn't get deleted in case
   if (incidentMutex && xSemaphoreTake(incidentMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-    IncidentNode* current = pendingIncidentsHead;
+    IncidentNode *current = pendingIncidentsHead;
     // search for matching id
     while (current != NULL) {
       if (current->eventId == event_id) {
@@ -237,7 +237,6 @@ const char* find_target_path(uint32_t event_id) {
   return targetBuffer;
 }
 
-
 /**
 * Helper to get total number of items currently in the linked list
 */
@@ -245,7 +244,7 @@ int get_pending_incident_count(void) {
   int count = 0;
   // grab mutex so things don't randomly change
   if (incidentMutex && xSemaphoreTake(incidentMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-    IncidentNode* current = pendingIncidentsHead;
+    IncidentNode *current = pendingIncidentsHead;
     // counts
     while (current != NULL) {
       count++;
@@ -319,49 +318,46 @@ uint8_t remove_dir_recursive(const char *path) {
  */
 
 uint8_t get_ms_from_image_title(const char *filename, uint32_t *out_ms) {
-    if (filename == NULL || out_ms == NULL) {
-        return FALSE;
+  if (filename == NULL || out_ms == NULL) {
+    return FALSE;
+  }
+
+  // Locate the timestamp suffix.
+  const char *msPtr = strstr(filename, "ms.jpg");
+  if (msPtr == NULL || strcmp(msPtr, "ms.jpg") != 0) {
+    return FALSE;
+  }
+
+  // Find the beginning of the digits without moving
+  // outside the filename buffer.
+  const char *digitsStart = msPtr;
+
+  while (digitsStart > filename && digitsStart[-1] >= '0' && digitsStart[-1] <= '9') {
+    digitsStart--;
+  }
+
+  // Make sure at least one digit was found.
+  if (digitsStart == msPtr) {
+    return FALSE;
+  }
+
+  // Convert the digits into a uint32_t.
+  uint32_t timestamp = 0;
+
+  for (const char *p = digitsStart; p < msPtr; p++) {
+    uint32_t digit = (uint32_t)(*p - '0');
+
+    // Prevent integer overflow.
+    if (timestamp > (UINT32_MAX - digit) / 10U) {
+      return FALSE;
     }
 
-    // Locate the timestamp suffix.
-    const char *msPtr = strstr(filename, "ms.jpg");
-    if (msPtr == NULL || strcmp(msPtr, "ms.jpg") != 0) {
-        return FALSE;
-    }
+    timestamp = timestamp * 10U + digit;
+  }
 
-    // Find the beginning of the digits without moving
-    // outside the filename buffer.
-    const char *digitsStart = msPtr;
-
-    while (digitsStart > filename &&
-           digitsStart[-1] >= '0' &&
-           digitsStart[-1] <= '9') {
-        digitsStart--;
-    }
-
-    // Make sure at least one digit was found.
-    if (digitsStart == msPtr) {
-        return FALSE;
-    }
-
-    // Convert the digits into a uint32_t.
-    uint32_t timestamp = 0;
-
-    for (const char *p = digitsStart; p < msPtr; p++) {
-        uint32_t digit = (uint32_t)(*p - '0');
-
-        // Prevent integer overflow.
-        if (timestamp > (UINT32_MAX - digit) / 10U) {
-            return FALSE;
-        }
-
-        timestamp = timestamp * 10U + digit;
-    }
-
-    *out_ms = timestamp;
-    return TRUE;
+  *out_ms = timestamp;
+  return TRUE;
 }
-
 
 /**
  * Reads an incident's data.csv and returns the distance from the row whose
@@ -403,7 +399,7 @@ uint8_t match_timestamp_in_csv(const char *incident_folder_path, uint32_t target
       *out_distance = rowDist;
       found = TRUE;
     } else if (rowTs > target_ms) {
-      break;  // rows are in time order, so it only gets worse from here
+      break; // rows are in time order, so it only gets worse from here
     }
   }
   fclose(file);
@@ -426,7 +422,7 @@ void scan_incident_directory(const char *incidentFolderPath) {
   while ((entry = readdir(dir)) != NULL) {
     if (entry->d_type != DT_REG || strstr(entry->d_name, ".jpg") == NULL) continue;
 
-    //attempt to get image ms 
+    //attempt to get image ms
     uint32_t imgMs = 0;
     if (!get_ms_from_image_title(entry->d_name, &imgMs)) continue;
 
@@ -449,13 +445,13 @@ void scan_incident_directory(const char *incidentFolderPath) {
  * and match them against the incident's meta information.
  */
 uint8_t parse_incident_metadata(const char *incidentFolderPath) {
-    if (incidentFolderPath == NULL) {
-        serial_print("Folder path is NULL");
-        return FALSE;
-    }
+  if (incidentFolderPath == NULL) {
+    serial_print("Folder path is NULL");
+    return FALSE;
+  }
 
-    scan_incident_directory(incidentFolderPath);
-    return TRUE;
+  scan_incident_directory(incidentFolderPath);
+  return TRUE;
 }
 
 /**
