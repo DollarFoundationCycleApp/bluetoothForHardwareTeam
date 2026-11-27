@@ -1,0 +1,28 @@
+---
+Language: Cpp                    # also covers plain C files
+BasedOnStyle: LLVM
+
+# Layout
+IndentWidth: 2
+TabWidth: 2
+UseTab: Never
+ColumnLimit: 120
+IndentCaseLabels: true
+AlignAfterOpenBracket: Align
+
+# Braces
+BreakBeforeBraces: Attach
+
+# Pointers: char *name
+PointerAlignment: Right
+DerivePointerAlignment: false
+
+# Keep short constructs readable and diffs small
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+
+# Embedded-specific safety
+SortIncludes: Never              # on clang-format < 16 use: false
+ReflowComments: false            # don't rewrap existing comments

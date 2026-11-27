@@ -52,3 +52,4 @@ To check without changing anything:
 ```bash
 clang-format --dry-run --Werror -style=file <files>
 ```
+- Requires clang-format 16 or newer
