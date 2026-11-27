@@ -190,3 +190,120 @@ void test_ble_device_update_order(void) {
 }
 
 void test_ble_failed_or_not_ready_connection_states(void) {
+  ble_setup();
+
+  set_ble_state(FALSE, TRUE, FALSE);
+  notify_phone_of_event(10, 150, 250, 3, IDBC_ImageFormat_IMAGE_FORMAT_JPEG);
+  TEST_ASSERT_EQUAL_UINT8(FALSE, deviceConnected);
+
+  ble_teardown();
+}
+
+void test_ble_proto_image_transfer_request(void) {
+  const char* root = "/tmp/ble_proto_img_req";
+  const char* folder = "/tmp/ble_proto_img_req/incident101";
+
+  ble_setup();
+  cleanup_incidents_and_dir(root);
+  create_incident_fixture(folder, 101, 2, "image-start-1000ms.jpg", "1000,10.0\n");
+  set_ble_state(TRUE, TRUE, TRUE);
+
+  IDBC_AppToDevice cmd = IDBC_AppToDevice_init_default;
+  cmd.which_payload = IDBC_AppToDevice_image_transfer_request_tag;
+  cmd.payload.image_transfer_request.event_id = 101;
+  cmd.payload.image_transfer_request.start_from_image = 0;
+  cmd.payload.image_transfer_request.start_from_chunk = 2;
+
+  TEST_ASSERT_EQUAL_UINT8(TRUE, push_app_cmd(&cmd));
+  handle_pending_bluetooth_tasks();
+
+  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)g_cmd_q.count);
+  TEST_ASSERT_EQUAL_UINT32(1, (uint32_t)g_img_q.count);
+
+  PendingImageRequest req;
+  memset(&req, 0, sizeof(req));
+  TEST_ASSERT_EQUAL_INT(1, img_q_pop(&g_img_q, &req));
+  TEST_ASSERT_EQUAL_UINT8(TRUE, req.active);
+  TEST_ASSERT_EQUAL_UINT32(101, req.eventId);
+  TEST_ASSERT_EQUAL_UINT32(0, req.startImage);
+  TEST_ASSERT_EQUAL_UINT32(2, req.startChunk);
+  TEST_ASSERT_EQUAL_STRING(folder, req.targetFolder);
+
+  cleanup_incidents_and_dir(root);
+  ble_teardown();
+}
+
+void test_ble_proto_event_info_request(void) {
+  const char* root = "/tmp/ble_proto_info_req";
+  const char* folder = "/tmp/ble_proto_info_req/incident202";
+
+  ble_setup();
+  cleanup_incidents_and_dir(root);
+  create_incident_fixture(folder, 202, 1, "image-approach-1500ms.jpg", "1500,10.0\n");
+  set_ble_state(TRUE, TRUE, TRUE);
+
+  IDBC_AppToDevice cmd = IDBC_AppToDevice_init_default;
+  cmd.which_payload = IDBC_AppToDevice_event_info_request_tag;
+  cmd.payload.event_info_request.event_id = 202;
+
+  TEST_ASSERT_EQUAL_UINT8(TRUE, push_app_cmd(&cmd));
+  handle_pending_bluetooth_tasks();
+
+  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)g_cmd_q.count);
+  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)g_img_q.count);
+  TEST_ASSERT_TRUE(g_ble_log_calls >= 1);
+  TEST_ASSERT_TRUE(g_last_ble_log[0] != '\0');
+
+  cleanup_incidents_and_dir(root);
+  ble_teardown();
+}
+
+void test_ble_proto_bad_packet(void) {
+  ble_setup();
+  set_ble_state(TRUE, TRUE, TRUE);
+
+  TestBleIncomingPacket bad_pkt;
+  memset(&bad_pkt, 0, sizeof(bad_pkt));
+  bad_pkt.len = 4;
+  bad_pkt.data[0] = 0xFF;
+  bad_pkt.data[1] = 0xFF;
+  bad_pkt.data[2] = 0xFF;
+  bad_pkt.data[3] = 0x07;
+
+  TEST_ASSERT_EQUAL_INT(1, cmd_q_push(&g_cmd_q, &bad_pkt));
+  handle_pending_bluetooth_tasks();
+
+  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)g_cmd_q.count);
+  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)g_img_q.count);
+  TEST_ASSERT_TRUE(g_ble_log_calls >= 1);
+  TEST_ASSERT_TRUE(g_last_ble_log[0] != '\0');
+
+  ble_teardown();
+}
+
+void test_ble_proto_event_transfer_ack(void) {
+  const char* root = "/tmp/ble_proto_ack_req";
+  const char* folder = "/tmp/ble_proto_ack_req/incident303";
+
+  ble_setup();
+  cleanup_incidents_and_dir(root);
+  create_incident_fixture(folder, 303, 1, "image-start-2000ms.jpg", "2000,8.0\n");
+  set_ble_state(TRUE, TRUE, TRUE);
+
+  TEST_ASSERT_EQUAL_INT(1, get_pending_incident_count());
+  TEST_ASSERT_EQUAL_INT(0, access(folder, F_OK));
+
+  IDBC_AppToDevice cmd = IDBC_AppToDevice_init_default;
+  cmd.which_payload = IDBC_AppToDevice_event_transfer_ack_tag;
+  cmd.payload.event_transfer_ack.event_id = 303;
+
+  TEST_ASSERT_EQUAL_UINT8(TRUE, push_app_cmd(&cmd));
+  handle_pending_bluetooth_tasks();
+
+  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)g_cmd_q.count);
+  TEST_ASSERT_EQUAL_INT(0, get_pending_incident_count());
+  TEST_ASSERT_NOT_EQUAL_INT(0, access(folder, F_OK));
+
+  cleanup_incidents_and_dir(root);
+  ble_teardown();
+}

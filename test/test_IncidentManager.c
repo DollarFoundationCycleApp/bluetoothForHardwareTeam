@@ -23,6 +23,7 @@ void serial_print(const char* str) { // overwrite of ibdc.ino for logs.
 #include "IncidentManager.h"
 
 static int fake_mutex_token = 1;
+extern int mock_semphr_locked;
 
 SemaphoreHandle_t incidentMutex = &fake_mutex_token;
 extern IncidentNode* pendingIncidentsHead;
@@ -261,7 +262,7 @@ void test_get_ms_from_image_title_invalid_and_overflow_cases(void) {
 void test_parse_incident_metadata_and_scan_directory(void) {
     incident_mgr_setup();
 
-    char folder[512], csvPath[512], imgPath[512];
+    char folder[256], csvPath[512], imgPath[512];
     snprintf(folder, sizeof(folder), "%s/incident_meta", INCIDENT_TEST_ROOT);
     snprintf(csvPath, sizeof(csvPath), "%s/data.csv", folder);
     snprintf(imgPath, sizeof(imgPath), "%s/image-start-500ms.jpg", folder);

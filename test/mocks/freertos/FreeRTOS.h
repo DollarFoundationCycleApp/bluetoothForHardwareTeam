@@ -11,8 +11,10 @@ typedef int BaseType_t;
 #define portTICK_PERIOD_MS ((TickType_t)1)
 #define pdMS_TO_TICKS(ms) ((TickType_t)(ms))
 
+#ifndef vTaskDelay
 static inline void vTaskDelay(TickType_t ticksToDelay) {
     (void)ticksToDelay;
 }
+#endif
 
 #endif
