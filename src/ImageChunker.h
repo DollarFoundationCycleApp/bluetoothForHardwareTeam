@@ -22,9 +22,9 @@ extern "C" {
  * format = JPEG or PNG
  */
 typedef struct {
-    const uint8_t* data;
-    size_t size;
-    IDBC_ImageFormat format;
+  const uint8_t *data;
+  size_t size;
+  IDBC_ImageFormat format;
 } ImageData;
 
 /*
@@ -34,11 +34,7 @@ typedef struct {
  * Returns true if JPEG or PNG is detected.
  * The detected format is written to *format.
  */
-bool detectImageFormat(
-    const uint8_t* data,
-    size_t size,
-    IDBC_ImageFormat* format
-);
+bool detectImageFormat(const uint8_t *data, size_t size, IDBC_ImageFormat *format);
 
 /*
  * Calculates how many 400-byte chunks are required
@@ -51,23 +47,11 @@ size_t calculateTotalChunks(size_t imageSize);
  * chunkSequence identifies which 400-byte section to build.
  * Returns true if the chunk was successfully created.
  */
-bool buildImageChunk(
-    const ImageData* image,
-    uint32_t eventId,
-    uint32_t imageIndex,
-    uint32_t chunkSequence,
-    IDBC_ImageChunk* output
-);
+bool buildImageChunk(const ImageData *image, uint32_t eventId, uint32_t imageIndex, uint32_t chunkSequence,
+                     IDBC_ImageChunk *output);
 
-bool buildImageChunkFromWindow(
-    const uint8_t* windowData,
-    size_t dataSize,
-    uint32_t eventId,
-    uint32_t imageIndex,
-    uint32_t chunkSequence,
-    size_t totalChunks,
-    IDBC_ImageChunk* output
-);
+bool buildImageChunkFromWindow(const uint8_t *windowData, size_t dataSize, uint32_t eventId, uint32_t imageIndex,
+                               uint32_t chunkSequence, size_t totalChunks, IDBC_ImageChunk *output);
 #ifdef __cplusplus
 }
 #endif

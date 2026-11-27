@@ -7,11 +7,10 @@
 #include "freertos/semphr.h"
 #include "freertos/queue.h"
 
-
 // --- Constants ---
 #define MAX_SAVED_DEVICES 3
-#define MAC_STR_LEN       18
-#define DEVICE_NAME       "Bike_CAM"
+#define MAC_STR_LEN 18
+#define DEVICE_NAME "Bike_CAM"
 
 #ifndef TRUE
 #define TRUE 1
@@ -31,11 +30,11 @@ extern SemaphoreHandle_t incidentMutex;
 extern QueueHandle_t bleImageReqQueue;
 // --- Structs ---
 typedef struct {
-    uint8_t active;
-    uint32_t eventId;
-    uint32_t startImage;
-    uint32_t startChunk;
-    char targetFolder[64];
+  uint8_t active;
+  uint32_t eventId;
+  uint32_t startImage;
+  uint32_t startChunk;
+  char targetFolder[64];
 } PendingImageRequest;
 #if defined(__cplusplus)
 }
@@ -55,7 +54,7 @@ void load_saved_devices(void);
 /**
  * Helper to save devices for auto reconnect later
  */
-void save_device_address(const char* macAddr);
+void save_device_address(const char *macAddr);
 
 /**
  * Debug tool to see saved devices
@@ -70,7 +69,8 @@ void handle_pending_bluetooth_tasks(void);
 /**
  * Send messages over BLE
  */
-void notify_phone_of_event(uint32_t eventId, uint32_t distanceCm, uint32_t timeOffsetMs, uint32_t imageCount, uint32_t format);
+void notify_phone_of_event(uint32_t eventId, uint32_t distanceCm, uint32_t timeOffsetMs, uint32_t imageCount,
+                           uint32_t format);
 
 /**
  * Test method to help run transfer acknowledgments
