@@ -16,6 +16,6 @@ int main(void) {
     RUN_TEST(test_fifo_device_storage_limit);
     RUN_TEST(test_duplicate_device_deduplication);
 
-    //test_incidentManager_full(); //todo solve a way to get freeRTOS/freertos.h and freeRTOS/semphr.h into the pio native files
+    test_incidentManager_full(); //todo solve a way to get freeRTOS/freertos.h and freeRTOS/semphr.h into the pio native files
     return UNITY_END();
 }
