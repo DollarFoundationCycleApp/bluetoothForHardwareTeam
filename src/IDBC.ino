@@ -15,6 +15,7 @@
 #include "detector.h"
 #include "BLEHandler.h"
 #include "IncidentManager.h"
+#include "MemStats.h"
 #include "IBDC_v0.3.2.pb.h"
 
 #define AUSTIN_COMPILES 0 // for jacob its 0 for austin its 1.
@@ -688,7 +689,7 @@ if (AUSTIN_COMPILES == 0) {
 
   init_ble();
   Serial.printf("PSRAM: %lu bytes\n", (unsigned long)ESP.getPsramSize());
-  MEM_STATS("boot");
+  MEMSTAT_SNAPSHOT("boot");
 }
 
 void loop() {

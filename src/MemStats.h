@@ -16,9 +16,9 @@ void mem_stats_print_stack(void);
 #ifdef __cplusplus
 }
 #endif
-#define MEM_STATS(label) mem_stats_print(label)
-#define MEM_STATS_STACK() mem_stats_print_stack()
+#define MEMSTAT_SNAPSHOT(label) mem_stats_print(label)
+#define MEMSTAT_STACK() mem_stats_print_stack()
 #else
-#define MEM_STATS(label) ((void)0)
-#define MEM_STATS_STACK() ((void)0)
+#define MEMSTAT_SNAPSHOT(label) ((void)0)
+#define MEMSTAT_STACK() ((void)0)
 #endif
