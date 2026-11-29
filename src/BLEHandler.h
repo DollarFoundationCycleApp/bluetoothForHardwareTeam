@@ -4,8 +4,14 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "freertos/FreeRTOS.h"
+#include "IncidentManager.h"
+#include "ImageChunker.h"
 #include "freertos/semphr.h"
 #include "freertos/queue.h"
+
+#include <cstring>
+#include <cstdio>
+
 
 // --- Constants ---
 #define MAX_SAVED_DEVICES 3
@@ -39,6 +45,20 @@ typedef struct {
 #if defined(__cplusplus)
 }
 #endif
+
+// Persistent streaming state struct (keeps stack footprint minimal and unblocked)
+typedef struct {
+  uint32_t eventId;
+  char folderPath[MAX_PATH_LEN];
+  uint32_t currentImageIndex;
+  uint32_t currentChunk;
+  uint32_t totalChunks;
+  FILE *file;
+  uint32_t lastChunkSendMs;
+  uint8_t active;
+} ActiveStreamContext;
+
+extern ActiveStreamContext activeStream;
 // --- Function Prototypes ---
 
 /**

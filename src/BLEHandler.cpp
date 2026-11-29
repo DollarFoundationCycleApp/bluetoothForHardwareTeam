@@ -17,8 +17,6 @@
  */
 #include "BLEHandler.h" // attempted to move all the includes into the .h
 
-#include "IncidentManager.h"
-#include "ImageChunker.h"
 #include "sdkconfig.h"
 
 // --- Nanopb Includes ---
@@ -30,8 +28,6 @@
 
 #include "esp_bt.h"
 #include "esp_timer.h"
-#include <cstdio>
-#include <cstring>
 #include <string>
 #include <esp_log.h>
 #include <dirent.h>
@@ -94,20 +90,6 @@ typedef struct {
 } BleIncomingPacket;
 QueueHandle_t bleCmdQueue = NULL;
 
-// Persistent streaming state struct (keeps stack footprint minimal and unblocked)
-typedef struct {
-  uint32_t eventId;
-  char folderPath[MAX_PATH_LEN];
-  uint32_t currentImageIndex;
-  uint32_t currentChunk;
-  uint32_t totalChunks;
-  FILE *file;
-  uint32_t lastChunkSendMs;
-  uint8_t active;
-} ActiveStreamContext;
-
-static ActiveStreamContext activeStream = {0};
-
 // --- Custom UUIDs for Data/File Transfers (Little-Endian format) ---
 // should be same as above set
 static const ble_uuid128_t uuid_service_data =
@@ -130,8 +112,20 @@ uint8_t deviceConnected = FALSE;
 uint8_t deviceReady = FALSE;
 uint8_t notificationsEnabled = FALSE;
 uint16_t current_conn_handle = 0;
+ActiveStreamContext activeStream = {0};
+
+// /*
+#if defined(__cplusplus)
+extern "C" {
+#endif
+// */
 SemaphoreHandle_t incidentMutex = NULL;
 QueueHandle_t bleImageReqQueue = NULL;
+// /*
+#if defined(__cplusplus)
+}
+#endif
+// */
 
 char recentDevices[MAX_SAVED_DEVICES][MAC_STR_LEN];
 int savedDeviceCount = 0;

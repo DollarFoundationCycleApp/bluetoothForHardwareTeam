@@ -17,7 +17,7 @@ extern int serial_call_count;
 static int fake_mutex_token = 1;
 extern int mock_semphr_locked;
 
-SemaphoreHandle_t incidentMutex = &fake_mutex_token;
+extern SemaphoreHandle_t incidentMutex;
 extern IncidentNode* pendingIncidentsHead;
 
 // test helpers (scoped to prevent test collisions)
@@ -54,6 +54,7 @@ static void incident_mgr_setup(void) {
     serial_call_count = 0;
     last_serial_msg[0] = '\0';
     mock_semphr_locked = 0;
+    incidentMutex = &fake_mutex_token;
 
     free_all_incident_nodes();
     remove_dir_recursive(INCIDENT_TEST_ROOT);

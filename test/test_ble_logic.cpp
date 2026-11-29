@@ -2,6 +2,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <cstdio>
+#include <cstring>
 #include "mocks/serial.h"
 
 #include "BLEHandler.h"
@@ -34,26 +36,18 @@ extern QueueHandle_t bleCmdQueue;
 extern uint8_t notificationsEnabled;
 extern char recentDevices[MAX_SAVED_DEVICES][MAC_STR_LEN];
 extern int savedDeviceCount;
+extern int mock_semphr_locked;
 
-static FakeCmdQueue g_cmd_q;
-static FakeImgQueue g_img_q;
 static int g_fake_mutex = 0;
 
-static int cmd_q_push(FakeCmdQueue* q, const TestBleIncomingPacket* pkt) {
-  if (q->count >= TEST_Q_CAP) return 0;
-  q->items[q->tail] = *pkt;
-  q->tail = (q->tail + 1) % TEST_Q_CAP;
-  q->count++;
-  return 1;
-}
-
-static int img_q_pop(FakeImgQueue* q, PendingImageRequest* out) {
-  if (q->count == 0) return 0;
-  *out = q->items[q->head];
-  q->head = (q->head + 1) % TEST_Q_CAP;
-  q->count--;
-  return 1;
-}
+typedef struct {
+  uint8_t *buf;
+  size_t length;
+  size_t item_size;
+  size_t head;
+  size_t tail;
+  size_t count;
+} MockQueue;
 
 static void set_ble_state(uint8_t connected, uint8_t ready, uint8_t notify_on) {
   deviceConnected = connected;
@@ -62,24 +56,33 @@ static void set_ble_state(uint8_t connected, uint8_t ready, uint8_t notify_on) {
 }
 
 static void ble_setup(void) {
-  memset(&g_cmd_q, 0, sizeof(g_cmd_q));
-  memset(&g_img_q, 0, sizeof(g_img_q));
   g_fake_mutex = 0;
   last_serial_msg[0] = '\0';
+  mock_semphr_locked = 0;
 
   savedDeviceCount = 0;
   memset(recentDevices, 0, sizeof(recentDevices));
   set_ble_state(FALSE, FALSE, FALSE);
 
-  bleCmdQueue = (QueueHandle_t)&g_cmd_q;
-  bleImageReqQueue = (QueueHandle_t)&g_img_q;
+  bleCmdQueue = xQueueCreate(TEST_Q_CAP, sizeof(TestBleIncomingPacket));
+  bleImageReqQueue = xQueueCreate(TEST_Q_CAP, sizeof(PendingImageRequest));
   incidentMutex = (SemaphoreHandle_t)&g_fake_mutex;
 }
 
 static void ble_teardown(void) {
   set_ble_state(FALSE, FALSE, FALSE);
-  bleCmdQueue = NULL;
-  bleImageReqQueue = NULL;
+  if (bleCmdQueue) {
+    MockQueue *q = (MockQueue *)bleCmdQueue;
+    delete[] q->buf;
+    delete q;
+    bleCmdQueue = NULL;
+  }
+  if (bleImageReqQueue) {
+    MockQueue *q = (MockQueue *)bleImageReqQueue;
+    delete[] q->buf;
+    delete q;
+    bleImageReqQueue = NULL;
+  }
 }
 
 static uint8_t push_app_cmd(const IDBC_AppToDevice* cmd) {
@@ -91,7 +94,7 @@ static uint8_t push_app_cmd(const IDBC_AppToDevice* cmd) {
     return FALSE;
   }
   pkt.len = (uint16_t)stream.bytes_written;
-  return (uint8_t)cmd_q_push(&g_cmd_q, &pkt);
+  return (bleCmdQueue && xQueueSend(bleCmdQueue, &pkt, 0) == pdTRUE) ? TRUE : FALSE;
 }
 
 static void create_incident_fixture(const char* folder_path, uint32_t event_id,
@@ -201,19 +204,21 @@ void test_ble_proto_image_transfer_request(void) {
   cmd.payload.image_transfer_request.start_from_chunk = 2;
 
   TEST_ASSERT_EQUAL_UINT8(TRUE, push_app_cmd(&cmd));
+  //handle_pending_bluetooth_tasks();
+  TEST_ASSERT_NOT_NULL(bleImageReqQueue);
+  TEST_ASSERT_EQUAL_UINT32(1, (uint32_t)((MockQueue *)bleCmdQueue)->count);
   handle_pending_bluetooth_tasks();
-
-  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)g_cmd_q.count);
-  TEST_ASSERT_EQUAL_UINT32(1, (uint32_t)g_img_q.count);
-
+  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)((MockQueue *)bleCmdQueue)->count);
+  TEST_ASSERT_EQUAL_STRING(folder, find_target_path(101));
   PendingImageRequest req;
   memset(&req, 0, sizeof(req));
-  TEST_ASSERT_EQUAL_INT(1, img_q_pop(&g_img_q, &req));
-  TEST_ASSERT_EQUAL_UINT8(TRUE, req.active);
-  TEST_ASSERT_EQUAL_UINT32(101, req.eventId);
-  TEST_ASSERT_EQUAL_UINT32(0, req.startImage);
-  TEST_ASSERT_EQUAL_UINT32(2, req.startChunk);
-  TEST_ASSERT_EQUAL_STRING(folder, req.targetFolder);
+  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)((MockQueue *)bleImageReqQueue)->count);
+  TEST_ASSERT_EQUAL_UINT8(TRUE, activeStream.active);
+  TEST_ASSERT_EQUAL_UINT8(TRUE, activeStream.active);
+  TEST_ASSERT_EQUAL_UINT32(101, activeStream.eventId);
+  TEST_ASSERT_EQUAL_UINT32(0, activeStream.currentImageIndex);
+  TEST_ASSERT_EQUAL_UINT32(2, activeStream.currentChunk);
+  TEST_ASSERT_EQUAL_STRING(folder, activeStream.folderPath);
 
   cleanup_incidents_and_dir(root);
   ble_teardown();
@@ -235,8 +240,8 @@ void test_ble_proto_event_info_request(void) {
   TEST_ASSERT_EQUAL_UINT8(TRUE, push_app_cmd(&cmd));
   handle_pending_bluetooth_tasks();
 
-  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)g_cmd_q.count);
-  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)g_img_q.count);
+  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)((MockQueue *)bleCmdQueue)->count);
+  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)((MockQueue *)bleImageReqQueue)->count);
   TEST_ASSERT_TRUE(serial_call_count >= 1);
   TEST_ASSERT_TRUE(last_serial_msg[0] != '\0');
 
@@ -256,11 +261,11 @@ void test_ble_proto_bad_packet(void) {
   bad_pkt.data[2] = 0xFF;
   bad_pkt.data[3] = 0x07;
 
-  TEST_ASSERT_EQUAL_INT(1, cmd_q_push(&g_cmd_q, &bad_pkt));
+  TEST_ASSERT_EQUAL_INT(pdTRUE, xQueueSend(bleCmdQueue, &bad_pkt, 0));
   handle_pending_bluetooth_tasks();
 
-  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)g_cmd_q.count);
-  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)g_img_q.count);
+  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)((MockQueue *)bleCmdQueue)->count);
+  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)((MockQueue *)bleImageReqQueue)->count);
   TEST_ASSERT_TRUE(serial_call_count >= 1);
   TEST_ASSERT_TRUE(last_serial_msg[0] != '\0');
 
@@ -286,7 +291,7 @@ void test_ble_proto_event_transfer_ack(void) {
   TEST_ASSERT_EQUAL_UINT8(TRUE, push_app_cmd(&cmd));
   handle_pending_bluetooth_tasks();
 
-  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)g_cmd_q.count);
+  TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)((MockQueue *)bleCmdQueue)->count);
   TEST_ASSERT_EQUAL_INT(0, get_pending_incident_count());
   TEST_ASSERT_NOT_EQUAL_INT(0, access(folder, F_OK));
 
