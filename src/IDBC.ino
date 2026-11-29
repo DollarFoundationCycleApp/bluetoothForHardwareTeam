@@ -688,6 +688,7 @@ if (AUSTIN_COMPILES == 0) {
 
   init_ble();
   Serial.printf("PSRAM: %lu bytes\n", (unsigned long)ESP.getPsramSize());
+  MEM_STATS("boot");
 }
 
 void loop() {

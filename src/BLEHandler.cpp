@@ -400,6 +400,7 @@ static void ble_app_on_reset(int reason) {
 
 static void ble_background_task(void *pvParameters) {
   while (true) {
+    MEM_STATS("connected");
     if (deviceConnected && notificationsEnabled) {
       handle_pending_bluetooth_tasks();
     } else {
@@ -666,6 +667,8 @@ static void handle_protobuf_command(const IDBC_AppToDevice* appCmd) {
       } else {
         ESP_LOGE(TAG, "[SD ERROR] Failed to delete folder. Files may still be active or locked.");
       }
+      MEM_STATS("after ack wipe");
+      MEM_STATS_STACK();
       break;
     }
 
@@ -850,6 +853,7 @@ void handle_pending_bluetooth_tasks(void) {
                 activeStream.lastChunkSendMs = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
                 activeStream.active = TRUE;
                 ESP_LOGI(TAG, "[BLE Stream] Started streaming Event %lu, Image %lu", (unsigned long)reqItem.eventId, (unsigned long)reqItem.startImage);
+                MEM_STATS("transfer start");
               } else {
                 std::fclose(f);
               }
@@ -961,6 +965,8 @@ void handle_pending_bluetooth_tasks(void) {
             }
           }
 
+          MEM_STATS("transfer done");
+          MEM_STATS_STACK();
           ESP_LOGI(TAG, "[BLE Stream] Completed all images for Event %lu", (unsigned long)activeStream.eventId);
           std::memset(&activeStream, 0, sizeof(activeStream));
         }
