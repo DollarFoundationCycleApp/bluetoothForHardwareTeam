@@ -10,7 +10,7 @@
 
 // Capture serial_print output so we can check directory logs
 extern char last_serial_msg[512];
-extern int serial_call_count = 0;
+extern int serial_call_count;
 
 #include "IncidentManager.h"
 
