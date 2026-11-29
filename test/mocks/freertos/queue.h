@@ -18,12 +18,6 @@ typedef void* QueueHandle_t;
 #define portTICK_PERIOD_MS ((TickType_t)1)
 #endif
 
-#ifndef vTaskDelay
-static inline void vTaskDelay(TickType_t ticksToDelay) {
-    (void)ticksToDelay;
-}
-#endif
-
 static inline TickType_t xTaskGetTickCount(void) {
     return 0;
 }

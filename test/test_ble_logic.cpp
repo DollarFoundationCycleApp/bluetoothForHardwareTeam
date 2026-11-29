@@ -2,7 +2,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
-#include "serial.h"
+#include "mocks/serial.h"
 
 #include "BLEHandler.h"
 #include "IncidentManager.h"
@@ -65,7 +65,7 @@ static void ble_setup(void) {
   memset(&g_cmd_q, 0, sizeof(g_cmd_q));
   memset(&g_img_q, 0, sizeof(g_img_q));
   g_fake_mutex = 0;
-  extern last_serial_msg[0] = '\0';
+  last_serial_msg[0] = '\0';
 
   savedDeviceCount = 0;
   memset(recentDevices, 0, sizeof(recentDevices));

@@ -6,7 +6,7 @@ extern "C" {
 #endif
 
 void nimble_port_freertos_init(void (*host_task)(void*));
-int nimble_port_freertos_deinit(void);
+void nimble_port_freertos_deinit();
 
 #ifdef __cplusplus
 }

@@ -50,6 +50,8 @@
 #include "nvs_flash.h"
 #include "nvs.h"
 
+#include <assert.h>
+
 #define TAG "BLE_HANDLER"
 
 // critical elements that allow us to connect to communication channels

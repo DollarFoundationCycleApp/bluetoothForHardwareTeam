@@ -6,7 +6,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
-#include "serial.h"
+#include "mocks/serial.h"
 
 // Capture serial_print output so we can check directory logs
 extern char last_serial_msg[512];

@@ -3,6 +3,13 @@
 
 #include <stdio.h>
 
+#define ESP_LOG_VERBOSE 5
+
+static inline void esp_log_level_set(const char *tag, int level) {
+    (void)tag;
+    (void)level;
+}
+
 #define ESP_LOGI(tag, format, ...) \
     do { printf("[I][%s] " format "\n", (tag), ##__VA_ARGS__); } while (0)
 

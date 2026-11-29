@@ -1,10 +1,11 @@
 #include <unity.h>
 
-void test_image_chunk_protobuf_roundtrip(void);
-void test_normal_image_1000_bytes(void);
-void test_fifo_device_storage_limit(void);
-void test_duplicate_device_deduplication(void);
-void test_incidentManager_full(void);
+void test_image_chunk_protobuf_roundtrip();
+void test_normal_image_1000_bytes();
+void test_fifo_device_storage_limit();
+void test_duplicate_device_deduplication();
+void test_incidentManager_full();
+extern void run_all_ble_tests();
 
 void setUp(void) {}
 void tearDown(void) {}

@@ -35,7 +35,12 @@ struct os_mbuf {
 };
 
 #define OS_MBUF_PKTLEN(om) ((om) ? (om)->om_len : 0)
+#define BLE_ATT_ERR_INVALID_HANDLE         0x01
+#define BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN 0x0d
+#define BLE_ATT_ERR_UNLIKELY               0x0e
+#define BLE_ATT_ERR_INSUFFICIENT_RES       0x11
 
+int os_msys_num_free(void);
 int os_mbuf_append(struct os_mbuf* om, const void* data, uint16_t len);
 void os_mbuf_free_chain(struct os_mbuf* om);
 
