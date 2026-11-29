@@ -6,19 +6,11 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include "serial.h"
 
 // Capture serial_print output so we can check directory logs
-static char last_serial_msg[512];
-static int serial_call_count = 0;
-
-void serial_print(const char* str) { // overwrite of ibdc.ino for logs. 
-    serial_call_count++;
-    if (str != NULL) {
-        snprintf(last_serial_msg, sizeof(last_serial_msg), "%s", str);
-    } else {
-        last_serial_msg[0] = '\0';
-    }
-}
+extern char last_serial_msg[512];
+extern int serial_call_count = 0;
 
 #include "IncidentManager.h"
 

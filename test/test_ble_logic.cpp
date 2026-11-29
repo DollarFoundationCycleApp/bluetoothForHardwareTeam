@@ -1,10 +1,8 @@
 #include <unity.h>
 #include <string.h>
-#include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
-#include <strings.h>
 #include <unistd.h>
+#include "serial.h"
 
 #include "BLEHandler.h"
 #include "IncidentManager.h"
@@ -40,17 +38,6 @@ extern int savedDeviceCount;
 static FakeCmdQueue g_cmd_q;
 static FakeImgQueue g_img_q;
 static int g_fake_mutex = 0;
-static char g_last_ble_log[512];
-static int g_ble_log_calls = 0;
-
-extern "C" void serial_print(const char* str) {
-  g_ble_log_calls++;
-  if (str) {
-    snprintf(g_last_ble_log, sizeof(g_last_ble_log), "%s", str);
-  } else {
-    g_last_ble_log[0] = '\0';
-  }
-}
 
 static int cmd_q_push(FakeCmdQueue* q, const TestBleIncomingPacket* pkt) {
   if (q->count >= TEST_Q_CAP) return 0;
@@ -78,8 +65,7 @@ static void ble_setup(void) {
   memset(&g_cmd_q, 0, sizeof(g_cmd_q));
   memset(&g_img_q, 0, sizeof(g_img_q));
   g_fake_mutex = 0;
-  g_ble_log_calls = 0;
-  g_last_ble_log[0] = '\0';
+  extern last_serial_msg[0] = '\0';
 
   savedDeviceCount = 0;
   memset(recentDevices, 0, sizeof(recentDevices));
@@ -251,8 +237,8 @@ void test_ble_proto_event_info_request(void) {
 
   TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)g_cmd_q.count);
   TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)g_img_q.count);
-  TEST_ASSERT_TRUE(g_ble_log_calls >= 1);
-  TEST_ASSERT_TRUE(g_last_ble_log[0] != '\0');
+  TEST_ASSERT_TRUE(serial_call_count >= 1);
+  TEST_ASSERT_TRUE(last_serial_msg[0] != '\0');
 
   cleanup_incidents_and_dir(root);
   ble_teardown();
@@ -275,8 +261,8 @@ void test_ble_proto_bad_packet(void) {
 
   TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)g_cmd_q.count);
   TEST_ASSERT_EQUAL_UINT32(0, (uint32_t)g_img_q.count);
-  TEST_ASSERT_TRUE(g_ble_log_calls >= 1);
-  TEST_ASSERT_TRUE(g_last_ble_log[0] != '\0');
+  TEST_ASSERT_TRUE(serial_call_count >= 1);
+  TEST_ASSERT_TRUE(last_serial_msg[0] != '\0');
 
   ble_teardown();
 }
@@ -306,4 +292,13 @@ void test_ble_proto_event_transfer_ack(void) {
 
   cleanup_incidents_and_dir(root);
   ble_teardown();
+}
+
+extern "C" void run_all_ble_tests(void) {
+  RUN_TEST(test_ble_device_update_order);
+  RUN_TEST(test_ble_failed_or_not_ready_connection_states);
+  RUN_TEST(test_ble_proto_image_transfer_request);
+  RUN_TEST(test_ble_proto_event_info_request);
+  RUN_TEST(test_ble_proto_bad_packet);
+  RUN_TEST(test_ble_proto_event_transfer_ack);
 }
