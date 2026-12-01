@@ -400,8 +400,12 @@ static void ble_app_on_reset(int reason) {
 }
 
 static void ble_background_task(void *pvParameters) {
+  uint8_t wasConnected = FALSE;
   while (true) {
-    MEMSTAT_SNAPSHOT("connected");
+    if (deviceConnected && !wasConnected) {
+      MEMSTAT_SNAPSHOT("connected");
+    }
+    wasConnected = deviceConnected;
     if (deviceConnected && notificationsEnabled) {
       handle_pending_bluetooth_tasks();
     } else {
