@@ -1,5 +1,15 @@
 /**
- * Helper class to store and display device statistics
+ * @file MemStats.cpp
+ * @author Austin Hale
+ * @brief Memory usage snapshots for testing (heap, PSRAM, task stack headroom).
+ *
+ * Provides MEMSTAT_SNAPSHOT(label) and MEMSTAT_STACK(), which print free heap,
+ * minimum free heap, largest free block, PSRAM figures, and the calling task's
+ * unused stack to serial. Intended for T#169 baseline measurements.
+ * @version 1.0
+ * @date 12/01/26
+ *
+ * @copyright Copyright (c) 2026
  */
 #pragma once
 #include <stdint.h>
