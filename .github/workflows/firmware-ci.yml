@@ -2,7 +2,7 @@ name: Firmware CI Pipeline
 
 on:
   push: #once test suite is done remove the US#54 branch from this list
-    branches: [ main, master, dev, US#54 ]
+    branches: [ main, master, dev, merge-test]
   pull_request:
     branches: [ main, master ]
 
