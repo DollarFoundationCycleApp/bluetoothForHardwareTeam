@@ -79,7 +79,6 @@ BaseType_t xQueueReceive(QueueHandle_t xQueue, void *pvBuffer, TickType_t xTicks
 }
 
 //memStat stub
-C++
 void mem_stats_print(const char *tag) {
   (void)tag;
 }
