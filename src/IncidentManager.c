@@ -226,6 +226,7 @@ const char *find_target_path(uint32_t event_id) {
     while (current != NULL) {
       if (current->eventId == event_id) {
         snprintf(targetBuffer, sizeof(targetBuffer), "%s", current->folderPath);
+        ESP_LOGI(TAG, "[BLE DEBUG] Found target folder for Event ID %lu: %s", (unsigned long)event_id, targetBuffer);
         break;
       }
       current = current->next;
