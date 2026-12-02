@@ -46,7 +46,7 @@ extern "C" {
 #include "freertos/semphr.h"
 
 #define MAX_PENDING_INCIDENTS 16
-#define MAX_PATH_LEN          256
+#define MAX_PATH_LEN 256
 
 #ifndef TRUE
 #define TRUE 1
@@ -58,22 +58,22 @@ extern "C" {
 
 // --- Linked List Node Structure ---
 typedef struct IncidentNode {
-    uint32_t eventId;
-    char folderPath[MAX_PATH_LEN];
-    uint32_t imageCount; // Cached image count
-    uint8_t active;
-    struct IncidentNode* next;
+  uint32_t eventId;
+  char folderPath[MAX_PATH_LEN];
+  uint32_t imageCount; // Cached image count
+  uint8_t active;
+  struct IncidentNode *next;
 } IncidentNode;
 
 // Shared Globals
 extern SemaphoreHandle_t incidentMutex;
-extern IncidentNode* pendingIncidentsHead;
+extern IncidentNode *pendingIncidentsHead;
 
 // Function Prototypes (Pure C / POSIX VFS)
-void queue_incident_folders(const char* baseFolderPath);
+void queue_incident_folders(const char *baseFolderPath);
 uint8_t remove_dir_recursive(const char *path);
 void refresh_list(void);
-const char* find_target_path(uint32_t event_id);
+const char *find_target_path(uint32_t event_id);
 uint8_t remove_incident_node(uint32_t event_id);
 int get_pending_incident_count(void);
 uint8_t get_ms_from_image_title(const char *filename, uint32_t *out_ms);

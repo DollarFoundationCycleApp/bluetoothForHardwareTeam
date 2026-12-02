@@ -15,9 +15,7 @@
 extern void serial_print(const char* str);
 
 // Global Linked List Head Pointer
-IncidentNode* pendingIncidentsHead = NULL;
-
-extern void serial_print(const char* str); // update this before prod
+IncidentNode *pendingIncidentsHead = NULL;
 
 #define ESP_LOGI(tag, format, ...) { char buf[360]; snprintf(buf, sizeof(buf), "[INFO] " format, ##__VA_ARGS__); serial_print(buf); }
 #define ESP_LOGW(tag, format, ...) { char buf[360]; snprintf(buf, sizeof(buf), "[WARN] " format, ##__VA_ARGS__); serial_print(buf); }
@@ -135,7 +133,7 @@ static uint8_t scan_incident_folders_into(const char* baseFolderPath, IncidentNo
             }
           }
           closedir(subDir);
-          
+
           // Parse the trailing digits for event id #
           uint32_t eventId = (uint32_t)strtoul(entry->d_name + 8, NULL, 10);
           list_insert(head, eventId, fullPath, imgCount);
@@ -190,8 +188,8 @@ uint8_t remove_incident_node(uint32_t event_id) {
   uint8_t removed = FALSE;
   // grab mutex, 100 ms timeout to prevent deadlocks
   if (incidentMutex && xSemaphoreTake(incidentMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-    IncidentNode* current = pendingIncidentsHead;
-    IncidentNode* prev = NULL;
+    IncidentNode *current = pendingIncidentsHead;
+    IncidentNode *prev = NULL;
 
     while (current != NULL) {
       if (current->eventId == event_id) {
@@ -255,14 +253,14 @@ void refresh_list(void) {
 /**
 * Helper to find target folder path by event ID from the linked list
 */
-const char* find_target_path(uint32_t event_id) {
+const char *find_target_path(uint32_t event_id) {
   // prep the buffer
   static char targetBuffer[MAX_PATH_LEN];
   targetBuffer[0] = '\0';
 
   // snag the mutex so it doesn't get deleted in case
   if (incidentMutex && xSemaphoreTake(incidentMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-    IncidentNode* current = pendingIncidentsHead;
+    IncidentNode *current = pendingIncidentsHead;
     // search for matching id
     while (current != NULL) {
       if (current->eventId == event_id) {
@@ -285,7 +283,7 @@ int get_pending_incident_count(void) {
   int count = 0;
   // grab mutex so things don't randomly change
   if (incidentMutex && xSemaphoreTake(incidentMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-    IncidentNode* current = pendingIncidentsHead;
+    IncidentNode *current = pendingIncidentsHead;
     // counts
     while (current != NULL) {
       count++;
@@ -358,47 +356,45 @@ uint8_t remove_dir_recursive(const char *path) {
  * Supports formats like: image-4141ms.jpg, image-start-4141ms.jpg, image-approach-4141ms.jpg
  */
 uint8_t get_ms_from_image_title(const char *filename, uint32_t *out_ms) {
-    if (filename == NULL || out_ms == NULL) {
-        return FALSE;
+  if (filename == NULL || out_ms == NULL) {
+    return FALSE;
+  }
+
+  // Locate the timestamp suffix.
+  const char *msPtr = strstr(filename, "ms.jpg");
+  if (msPtr == NULL || strcmp(msPtr, "ms.jpg") != 0) {
+    return FALSE;
+  }
+
+  // Find the beginning of the digits without moving
+  // outside the filename buffer.
+  const char *digitsStart = msPtr;
+
+  while (digitsStart > filename && digitsStart[-1] >= '0' && digitsStart[-1] <= '9') {
+    digitsStart--;
+  }
+
+  // Make sure at least one digit was found.
+  if (digitsStart == msPtr) {
+    return FALSE;
+  }
+
+  // Convert the digits into a uint32_t.
+  uint32_t timestamp = 0;
+
+  for (const char *p = digitsStart; p < msPtr; p++) {
+    uint32_t digit = (uint32_t)(*p - '0');
+
+    // Prevent integer overflow.
+    if (timestamp > (UINT32_MAX - digit) / 10U) {
+      return FALSE;
     }
 
-    // Locate the timestamp suffix.
-    const char *msPtr = strstr(filename, "ms.jpg");
-    if (msPtr == NULL || strcmp(msPtr, "ms.jpg") != 0) {
-        return FALSE;
-    }
+    timestamp = timestamp * 10U + digit;
+  }
 
-    // Find the beginning of the digits without moving
-    // outside the filename buffer.
-    const char *digitsStart = msPtr;
-
-    while (digitsStart > filename &&
-           digitsStart[-1] >= '0' &&
-           digitsStart[-1] <= '9') {
-        digitsStart--;
-    }
-
-    // Make sure at least one digit was found.
-    if (digitsStart == msPtr) {
-        return FALSE;
-    }
-
-    // Convert the digits into a uint32_t.
-    uint32_t timestamp = 0;
-
-    for (const char *p = digitsStart; p < msPtr; p++) {
-        uint32_t digit = (uint32_t)(*p - '0');
-
-        // Prevent integer overflow.
-        if (timestamp > (UINT32_MAX - digit) / 10U) {
-            return FALSE;
-        }
-
-        timestamp = timestamp * 10U + digit;
-    }
-
-    *out_ms = timestamp;
-    return TRUE;
+  *out_ms = timestamp;
+  return TRUE;
 }
 
 /**
@@ -441,7 +437,7 @@ uint8_t match_timestamp_in_csv(const char *incident_folder_path, uint32_t target
       *out_distance = rowDist;
       found = TRUE;
     } else if (rowTs > target_ms) {
-      break;  // rows are in time order, so it only gets worse from here
+      break; // rows are in time order, so it only gets worse from here
     }
   }
   fclose(file);
@@ -464,7 +460,7 @@ void scan_incident_directory(const char *incidentFolderPath) {
   while ((entry = readdir(dir)) != NULL) {
     if (entry->d_type != DT_REG || strstr(entry->d_name, ".jpg") == NULL) continue;
 
-    //attempt to get image ms 
+    //attempt to get image ms
     uint32_t imgMs = 0;
     if (!get_ms_from_image_title(entry->d_name, &imgMs)) continue;
 
@@ -487,13 +483,13 @@ void scan_incident_directory(const char *incidentFolderPath) {
  * and match them against the incident's meta information.
  */
 uint8_t parse_incident_metadata(const char *incidentFolderPath) {
-    if (incidentFolderPath == NULL) {
-        serial_print("Folder path is NULL");
-        return FALSE;
-    }
+  if (incidentFolderPath == NULL) {
+    serial_print("Folder path is NULL");
+    return FALSE;
+  }
 
-    scan_incident_directory(incidentFolderPath);
-    return TRUE;
+  scan_incident_directory(incidentFolderPath);
+  return TRUE;
 }
 
 /**

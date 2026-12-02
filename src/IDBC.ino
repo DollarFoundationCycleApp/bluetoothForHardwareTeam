@@ -407,7 +407,7 @@ void storageTask(void *pvParameters) {
           chunkMsmtCount      = 0;
           lastPeriodicPhotoMs = cmd.chunkStart.timestamp;
           if (!chunkPhotoBuf) {
-            writeLog(cmd.chunkStart.timestamp, "ERR", "chunk-start photo capture failed");
+            writeLog(cmd.chunkStart.timestamp, "ERR", "chunk-start photo capture failed"); // other reason for empty recordedData at start
           }
 
           // Clear any leftover potential photo from a previous chunk

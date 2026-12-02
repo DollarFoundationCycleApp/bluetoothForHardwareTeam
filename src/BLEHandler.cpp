@@ -31,8 +31,6 @@
 
 #include "esp_bt.h"
 #include "esp_timer.h"
-#include <cstdio>
-#include <cstring>
 #include <string>
 #include <esp_log.h>
 #include <dirent.h>
@@ -41,7 +39,7 @@
 
 // ESP-IDF / NimBLE C Host APIs
 #include "nimble/ble.h"
-#include "esp_nimble_hci.h"
+//#include "esp_nimble_hci.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "host/ble_hs.h"
@@ -51,6 +49,7 @@
 #include "nvs_flash.h"
 #include "nvs.h"
 
+#include <assert.h>
 
 #define TAG "BLE_HANDLER"
 
@@ -64,12 +63,27 @@
 #undef ESP_LOGE
 
 //this is a logging tool that shouldn't be needed in production.
-extern "C" void serial_print(const char* str);
+extern "C" void serial_print(const char *str);
 
 //custom wrappers to work with PlatformIO and presumably Arduino with minimal updates.
-#define ESP_LOGI(tag, format, ...) { char buf[512]; snprintf(buf, sizeof(buf), "[INFO] " format, ##__VA_ARGS__); serial_print(buf); }
-#define ESP_LOGW(tag, format, ...) { char buf[512]; snprintf(buf, sizeof(buf), "[WARN] " format, ##__VA_ARGS__); serial_print(buf); }
-#define ESP_LOGE(tag, format, ...) { char buf[512]; snprintf(buf, sizeof(buf), "[ERROR] " format, ##__VA_ARGS__); serial_print(buf); }
+#define ESP_LOGI(tag, format, ...)                                                                                     \
+  {                                                                                                                    \
+    char buf[512];                                                                                                     \
+    snprintf(buf, sizeof(buf), "[INFO] " format, ##__VA_ARGS__);                                                       \
+    serial_print(buf);                                                                                                 \
+  }
+#define ESP_LOGW(tag, format, ...)                                                                                     \
+  {                                                                                                                    \
+    char buf[512];                                                                                                     \
+    snprintf(buf, sizeof(buf), "[WARN] " format, ##__VA_ARGS__);                                                       \
+    serial_print(buf);                                                                                                 \
+  }
+#define ESP_LOGE(tag, format, ...)                                                                                     \
+  {                                                                                                                    \
+    char buf[512];                                                                                                     \
+    snprintf(buf, sizeof(buf), "[ERROR] " format, ##__VA_ARGS__);                                                      \
+    serial_print(buf);                                                                                                 \
+  }
 
 // sync status and communication queues (prevents a lot of stack canaries)
 static uint8_t ble_is_synced = FALSE;
@@ -79,41 +93,21 @@ typedef struct {
 } BleIncomingPacket;
 QueueHandle_t bleCmdQueue = NULL;
 
-// Persistent streaming state struct (keeps stack footprint minimal and unblocked)
-typedef struct {
-  uint32_t eventId;
-  char folderPath[MAX_PATH_LEN];
-  uint32_t currentImageIndex;
-  uint32_t currentChunk;
-  uint32_t totalChunks;
-  FILE *file;
-  uint32_t lastChunkSendMs;
-  uint8_t active;
-} ActiveStreamContext;
-
-static ActiveStreamContext activeStream = {0};
-
 // --- Custom UUIDs for Data/File Transfers (Little-Endian format) ---
 // should be same as above set
-static const ble_uuid128_t uuid_service_data = BLE_UUID128_INIT(
-  0xBA, 0x97, 0xC2, 0x5C, 0x44, 0x0E, 0xB6, 0xB2, 
-  0xB1, 0x4A, 0xEF, 0x93, 0x4B, 0x1F, 0xA5, 0xD4
-);
-static const ble_uuid128_t uuid_char_rx = BLE_UUID128_INIT(
-  0xBA, 0x97, 0xC2, 0x5C, 0x44, 0x0E, 0xB6, 0xB2, 
-  0xB1, 0x4A, 0xEF, 0x93, 0x4C, 0x1F, 0xA5, 0xD4
-);
-static const ble_uuid128_t uuid_char_tx = BLE_UUID128_INIT(
-  0xBA, 0x97, 0xC2, 0x5C, 0x44, 0x0E, 0xB6, 0xB2, 
-  0xB1, 0x4A, 0xEF, 0x93, 0x4D, 0x1F, 0xA5, 0xD4
-);
+static const ble_uuid128_t uuid_service_data =
+    BLE_UUID128_INIT(0xBA, 0x97, 0xC2, 0x5C, 0x44, 0x0E, 0xB6, 0xB2, 0xB1, 0x4A, 0xEF, 0x93, 0x4B, 0x1F, 0xA5, 0xD4);
+static const ble_uuid128_t uuid_char_rx =
+    BLE_UUID128_INIT(0xBA, 0x97, 0xC2, 0x5C, 0x44, 0x0E, 0xB6, 0xB2, 0xB1, 0x4A, 0xEF, 0x93, 0x4C, 0x1F, 0xA5, 0xD4);
+static const ble_uuid128_t uuid_char_tx =
+    BLE_UUID128_INIT(0xBA, 0x97, 0xC2, 0x5C, 0x44, 0x0E, 0xB6, 0xB2, 0xB1, 0x4A, 0xEF, 0x93, 0x4D, 0x1F, 0xA5, 0xD4);
 
 // Define 16-bit UUID variables statically to avoid taking rvalue addresses in C++
-static const ble_uuid16_t uuid_svc_hid        = BLE_UUID16_INIT(0x1812);
-static const ble_uuid16_t uuid_chr_hid_info   = BLE_UUID16_INIT(0x2A4A);
+static const ble_uuid16_t uuid_svc_hid = BLE_UUID16_INIT(0x1812);
+static const ble_uuid16_t uuid_chr_hid_info = BLE_UUID16_INIT(0x2A4A);
 static const ble_uuid16_t uuid_chr_report_map = BLE_UUID16_INIT(0x2A4B);
-static const ble_uuid16_t uuid_chr_protocol   = BLE_UUID16_INIT(0x2A4E);
-static const ble_uuid16_t uuid_chr_hid_input  = BLE_UUID16_INIT(0x2A4D);
+static const ble_uuid16_t uuid_chr_protocol = BLE_UUID16_INIT(0x2A4E);
+static const ble_uuid16_t uuid_chr_hid_input = BLE_UUID16_INIT(0x2A4D);
 static const ble_uuid16_t uuid_dsc_report_ref = BLE_UUID16_INIT(0x2908);
 
 // Global States
@@ -121,10 +115,22 @@ uint8_t deviceConnected = FALSE;
 uint8_t deviceReady = FALSE;
 uint8_t notificationsEnabled = FALSE;
 uint16_t current_conn_handle = 0;
+ActiveStreamContext activeStream = {0};
+
+// /*
+#if defined(__cplusplus)
+extern "C" {
+#endif
+// */
 SemaphoreHandle_t incidentMutex = NULL;
 QueueHandle_t bleImageReqQueue = NULL;
+// /*
+#if defined(__cplusplus)
+}
+#endif
+// */
 
-char recentDevices[MAX_SAVED_DEVICES][MAC_STR_LEN]; 
+char recentDevices[MAX_SAVED_DEVICES][MAC_STR_LEN];
 int savedDeviceCount = 0;
 uint16_t tx_val_handle = 0;
 static uint32_t imagesPerEventSetting = 0;
@@ -132,27 +138,27 @@ static uint32_t imagesPerEventSetting = 0;
 // Minimal HID Keyboard Report Descriptor (Enables OS-level phone pairing)
 // also this service keeps us connected for long term operations even if an event doesn't occur right away
 static const uint8_t hidReportDescriptor[] = {
-  0x05, 0x01, // USAGE_PAGE (Generic Desktop)
-  0x09, 0x06, // USAGE (Keyboard)
-  0xa1, 0x01, // COLLECTION (Application)
-  0x85, 0x01, //   REPORT_ID (1)
-  0x05, 0x07, //   USAGE_PAGE (Keyboard)
-  0x19, 0x00, //   USAGE_MINIMUM (Keyboard Right GUI)
-  0x29, 0x65, //   USAGE_MAXIMUM (Keyboard Right GUI)
-  0x15, 0x00, //   LOGICAL_MINIMUM (0)
-  0x25, 0x65, //   LOGICAL_MAXIMUM (101)
-  0x75, 0x08, //   REPORT_SIZE (8)
-  0x95, 0x06, //   REPORT_COUNT (6)
-  0x81, 0x02, //   INPUT (Data,Var,Abs)
-  0x95, 0x01, //   REPORT_COUNT (1)
-  0x75, 0x08, //   REPORT_SIZE (8)
-  0x81, 0x00, //   INPUT (Data,Ary,Abs)
-  0xc0        // END_COLLECTION
+    0x05, 0x01, // USAGE_PAGE (Generic Desktop)
+    0x09, 0x06, // USAGE (Keyboard)
+    0xa1, 0x01, // COLLECTION (Application)
+    0x85, 0x01, //   REPORT_ID (1)
+    0x05, 0x07, //   USAGE_PAGE (Keyboard)
+    0x19, 0x00, //   USAGE_MINIMUM (Keyboard Right GUI)
+    0x29, 0x65, //   USAGE_MAXIMUM (Keyboard Right GUI)
+    0x15, 0x00, //   LOGICAL_MINIMUM (0)
+    0x25, 0x65, //   LOGICAL_MAXIMUM (101)
+    0x75, 0x08, //   REPORT_SIZE (8)
+    0x95, 0x06, //   REPORT_COUNT (6)
+    0x81, 0x02, //   INPUT (Data,Var,Abs)
+    0x95, 0x01, //   REPORT_COUNT (1)
+    0x75, 0x08, //   REPORT_SIZE (8)
+    0x81, 0x00, //   INPUT (Data,Ary,Abs)
+    0xc0        // END_COLLECTION
 };
 
 // Forward Declarations
-static int rx_characteristic_access_cb(uint16_t conn_handle, uint16_t attr_handle,
-                     struct ble_gatt_access_ctxt *ctxt, void *arg);
+static int rx_characteristic_access_cb(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_access_ctxt *ctxt,
+                                       void *arg);
 static int gap_event_handler(struct ble_gap_event *event, void *arg);
 static void start_advertising(void);
 static void handle_protobuf_command(const IDBC_AppToDevice* appCmd);
@@ -162,56 +168,57 @@ static void abort_transfer_state(uint8_t dropQueuedRequests);
 
 // HID characteristic and descriptor callbacks
 static int hid_info_access_cb(uint16_t handle, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg) {
-    if (!ctxt || !ctxt->om) return 0; 
-    const uint8_t hidInfoVal[] = {0x11, 0x01, 0x00, 0x02}; // hid version 1.11, country code 0, flags 2 (remote wake, normally connectable)
-    return os_mbuf_append(ctxt->om, hidInfoVal, sizeof(hidInfoVal)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+  if (!ctxt || !ctxt->om) return 0;
+  const uint8_t hidInfoVal[] = {0x11, 0x01, 0x00,
+                                0x02}; // hid version 1.11, country code 0, flags 2 (remote wake, normally connectable)
+  return os_mbuf_append(ctxt->om, hidInfoVal, sizeof(hidInfoVal)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
 static int hid_report_map_access_cb(uint16_t handle, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg) {
-    if (!ctxt || !ctxt->om) return 0; 
-    return os_mbuf_append(ctxt->om, hidReportDescriptor, sizeof(hidReportDescriptor)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+  if (!ctxt || !ctxt->om) return 0;
+  return os_mbuf_append(ctxt->om, hidReportDescriptor, sizeof(hidReportDescriptor)) == 0 ? 0
+                                                                                         : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
 static int hid_protocol_mode_access_cb(uint16_t handle, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg) {
-    if (!ctxt || !ctxt->om) return 0;
-    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
-        uint8_t mode = 0x01; // report protocol mode (not entirely sure what that means)
-        return os_mbuf_append(ctxt->om, &mode, sizeof(mode)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
-    }
-    return 0;
+  if (!ctxt || !ctxt->om) return 0;
+  if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+    uint8_t mode = 0x01; // report protocol mode (not entirely sure what that means)
+    return os_mbuf_append(ctxt->om, &mode, sizeof(mode)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+  }
+  return 0;
 }
 
 static int hid_report_ref_access_cb(uint16_t handle, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg) {
-    if (!ctxt || !ctxt->om) return 0;
-    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_DSC) {
-        uint8_t refVal[] = {0x01, 0x01}; // report id 1: input
-        return os_mbuf_append(ctxt->om, refVal, sizeof(refVal)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
-    }
-    return 0;
+  if (!ctxt || !ctxt->om) return 0;
+  if (ctxt->op == BLE_GATT_ACCESS_OP_READ_DSC) {
+    uint8_t refVal[] = {0x01, 0x01}; // report id 1: input
+    return os_mbuf_append(ctxt->om, refVal, sizeof(refVal)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+  }
+  return 0;
 }
 
 static int hid_input_report_access_cb(uint16_t handle, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg) {
-    if (!ctxt || !ctxt->om) return 0;
-    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
-        uint8_t dummyReport[6] = {0};
-        return os_mbuf_append(ctxt->om, dummyReport, sizeof(dummyReport)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
-    }
-    return 0;
+  if (!ctxt || !ctxt->om) return 0;
+  if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+    uint8_t dummyReport[6] = {0};
+    return os_mbuf_append(ctxt->om, dummyReport, sizeof(dummyReport)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+  }
+  return 0;
 }
 
-static int tx_characteristic_access_cb(uint16_t conn_handle, uint16_t attr_handle,
-                                     struct ble_gatt_access_ctxt *ctxt, void *arg) {
-    if (!ctxt) return BLE_ATT_ERR_INVALID_HANDLE;
-    return 0; // tx is notify only, direct reading is handled by NimBLE
+static int tx_characteristic_access_cb(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_access_ctxt *ctxt,
+                                       void *arg) {
+  if (!ctxt) return BLE_ATT_ERR_INVALID_HANDLE;
+  return 0; // tx is notify only, direct reading is handled by NimBLE
 }
-
 
 /**
  * Gatt rx characteristic callback: handles incoming write requests from the connection
  * vallidates payload lengths, flattens the packet, gets it to us in a usable format.
  */
-static int rx_characteristic_access_cb(uint16_t conn_handle, uint16_t attr_handle,
-                                     struct ble_gatt_access_ctxt *ctxt, void *arg) {
+static int rx_characteristic_access_cb(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_access_ctxt *ctxt,
+                                       void *arg) {
   if (!ctxt || !ctxt->om) {
     return BLE_ATT_ERR_INVALID_HANDLE;
   }
@@ -235,66 +242,38 @@ static int rx_characteristic_access_cb(uint16_t conn_handle, uint16_t attr_handl
   return 0;
 }
 
-
 // --- GATT Server Table Definitions---
 static const struct ble_gatt_svc_def gatt_svr_svcs[] = {
-  {
-    /* Service 1: Standard Bluetooth SIG HID Service (0x1812) */
-    .type = BLE_GATT_SVC_TYPE_PRIMARY,
-    .uuid = &uuid_svc_hid.u, 
-    .characteristics = (struct ble_gatt_chr_def[]) {
-      {
-        .uuid = &uuid_chr_hid_info.u, 
-        .access_cb = hid_info_access_cb,
-        .flags = BLE_GATT_CHR_F_READ
-      },
-      {
-        .uuid = &uuid_chr_report_map.u, 
-        .access_cb = hid_report_map_access_cb,
-        .flags = BLE_GATT_CHR_F_READ
-      },
-      {
-        .uuid = &uuid_chr_protocol.u, 
-        .access_cb = hid_protocol_mode_access_cb,
-        .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE_NO_RSP
-      },
-      {
-        .uuid = &uuid_chr_hid_input.u, 
-        .access_cb = hid_input_report_access_cb,
-        .descriptors = (struct ble_gatt_dsc_def[]) {
-          {
-            .uuid = &uuid_dsc_report_ref.u,
-            .att_flags = BLE_ATT_F_READ,
-            .access_cb = hid_report_ref_access_cb
-          },
-          { 0 }
-        },
-        .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY
-      },
-      { 0 }
-    }
-  },
-  {
-    /* Service 2: Custom Service (For Protobuf / Data Transfer) */
-    .type = BLE_GATT_SVC_TYPE_PRIMARY,
-    .uuid = &uuid_service_data.u,
-    .characteristics = (struct ble_gatt_chr_def[]) {
-      {
-        .uuid = &uuid_char_rx.u,
-        .access_cb = rx_characteristic_access_cb,
-        .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP
-      },
-      {
-        .uuid = &uuid_char_tx.u,
-        .access_cb = tx_characteristic_access_cb,
-        .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY, 
-        .val_handle = &tx_val_handle
-      },
-      { 0 }
-    }
-  },
-  { 0 }
-};
+    {/* Service 1: Standard Bluetooth SIG HID Service (0x1812) */
+     .type = BLE_GATT_SVC_TYPE_PRIMARY,
+     .uuid = &uuid_svc_hid.u,
+     .characteristics =
+         (struct ble_gatt_chr_def[]){
+             {.uuid = &uuid_chr_hid_info.u, .access_cb = hid_info_access_cb, .flags = BLE_GATT_CHR_F_READ},
+             {.uuid = &uuid_chr_report_map.u, .access_cb = hid_report_map_access_cb, .flags = BLE_GATT_CHR_F_READ},
+             {.uuid = &uuid_chr_protocol.u,
+              .access_cb = hid_protocol_mode_access_cb,
+              .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE_NO_RSP},
+             {.uuid = &uuid_chr_hid_input.u,
+              .access_cb = hid_input_report_access_cb,
+              .descriptors = (struct ble_gatt_dsc_def[]){{.uuid = &uuid_dsc_report_ref.u,
+                                                          .att_flags = BLE_ATT_F_READ,
+                                                          .access_cb = hid_report_ref_access_cb},
+                                                         {0}},
+              .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY},
+             {0}}},
+    {/* Service 2: Custom Service (For Protobuf / Data Transfer) */
+     .type = BLE_GATT_SVC_TYPE_PRIMARY,
+     .uuid = &uuid_service_data.u,
+     .characteristics = (struct ble_gatt_chr_def[]){{.uuid = &uuid_char_rx.u,
+                                                     .access_cb = rx_characteristic_access_cb,
+                                                     .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP},
+                                                    {.uuid = &uuid_char_tx.u,
+                                                     .access_cb = tx_characteristic_access_cb,
+                                                     .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
+                                                     .val_handle = &tx_val_handle},
+                                                    {0}}},
+    {0}};
 
 /**
  * GAP Event Handler: Manages native connection, disconnection, and pairing events.
@@ -305,24 +284,23 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
       if (event->connect.status == 0) {
         deviceConnected = TRUE;
         current_conn_handle = event->connect.conn_handle;
-        notificationsEnabled = FALSE; 
-        
+        notificationsEnabled = FALSE;
+
         struct ble_gap_conn_desc desc;
         char clientMac[MAC_STR_LEN] = "Unknown";
         if (ble_gap_conn_find(current_conn_handle, &desc) == 0) {
-            std::snprintf(clientMac, sizeof(clientMac), "%02X:%02X:%02X:%02X:%02X:%02X",
-                   desc.peer_id_addr.val[5], desc.peer_id_addr.val[4],
-                   desc.peer_id_addr.val[3], desc.peer_id_addr.val[2],
-                   desc.peer_id_addr.val[1], desc.peer_id_addr.val[0]);
+          std::snprintf(clientMac, sizeof(clientMac), "%02X:%02X:%02X:%02X:%02X:%02X", desc.peer_id_addr.val[5],
+                        desc.peer_id_addr.val[4], desc.peer_id_addr.val[3], desc.peer_id_addr.val[2],
+                        desc.peer_id_addr.val[1], desc.peer_id_addr.val[0]);
         }
-        
+
         ESP_LOGI(TAG, ">>> CONNECTED NATIVELY! Address: %s <<<", clientMac);
         save_device_address(clientMac);
 
         // request optimized connection parameters for faster data transfer
         struct ble_gap_upd_params params = {
-            .itvl_min = 24,  // 30ms
-            .itvl_max = 40,  // 50ms
+            .itvl_min = 24, // 30ms
+            .itvl_max = 40, // 50ms
             .latency = 0,
             .supervision_timeout = 400 // 4 seconds
         };
@@ -352,32 +330,30 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
         }
       }
       break;
-      
+
     case BLE_GAP_EVENT_ENC_CHANGE:
       if (event->enc_change.status == 0) {
-          ESP_LOGI(TAG, ">>> Pairing & Encryption Complete! Native OS Bond Established. <<<");
+        ESP_LOGI(TAG, ">>> Pairing & Encryption Complete! Native OS Bond Established. <<<");
       } else {
-          ESP_LOGW(TAG, "Encryption/Pairing failed, status: %d", event->enc_change.status);
+        ESP_LOGW(TAG, "Encryption/Pairing failed, status: %d", event->enc_change.status);
       }
       break;
-      
-    // this section was added when transfering to .cpp but ultimately is a failsafe.
-    case BLE_GAP_EVENT_PASSKEY_ACTION:
-      {
-          struct ble_sm_io pkey = {};
-          pkey.action = event->passkey.params.action;
 
-          if (pkey.action == BLE_SM_IOACT_NUMCMP) {
-              pkey.numcmp_accept = 1;
-              ble_sm_inject_io(event->passkey.conn_handle, &pkey);
-              ESP_LOGI(TAG, "Numeric comparison accepted automatically.");
-          } else if (pkey.action == BLE_SM_IOACT_DISP) {
-              pkey.passkey = 123456; // default passkey for display pairing 
-              ble_sm_inject_io(event->passkey.conn_handle, &pkey);
-              ESP_LOGI(TAG, "Display passkey injected: 123456");
-          }
+    // this section was added when transfering to .cpp but ultimately is a failsafe.
+    case BLE_GAP_EVENT_PASSKEY_ACTION: {
+      struct ble_sm_io pkey = {};
+      pkey.action = event->passkey.params.action;
+
+      if (pkey.action == BLE_SM_IOACT_NUMCMP) {
+        pkey.numcmp_accept = 1;
+        ble_sm_inject_io(event->passkey.conn_handle, &pkey);
+        ESP_LOGI(TAG, "Numeric comparison accepted automatically.");
+      } else if (pkey.action == BLE_SM_IOACT_DISP) {
+        pkey.passkey = 123456; // default passkey for display pairing
+        ble_sm_inject_io(event->passkey.conn_handle, &pkey);
+        ESP_LOGI(TAG, "Display passkey injected: 123456");
       }
-      break;
+    } break;
 
     default:
       break;
@@ -399,16 +375,16 @@ static void on_stack_reset(int reason) {
 // executes when NimBLE stack syncs with Bluetooth controllers
 // syncs name and advertising
 static void on_stack_sync(void) {
-    serial_print("[ble debug] CALLBACK: entered on_stack_sync");
-    ble_is_synced = TRUE;
-    
-    ble_svc_gap_device_name_set(DEVICE_NAME); // set the name
-    ble_svc_gap_device_appearance_set(0x03C1);
+  serial_print("[ble debug] CALLBACK: entered on_stack_sync");
+  ble_is_synced = TRUE;
 
-    ESP_LOGI(TAG, "[BLE RUNTIME CONFIG] Free MSYS_1 blocks: %d", (int)os_msys_num_free());
-    ESP_LOGI(TAG, "[BLE CONFIG] Active MSYS1 Block Size: %d bytes", CONFIG_BT_NIMBLE_MSYS_1_BLOCK_SIZE);
-    start_advertising(); // start advertising
-    serial_print("[ble debug] stack synced & advertising started");
+  ble_svc_gap_device_name_set(DEVICE_NAME); // set the name
+  ble_svc_gap_device_appearance_set(0x03C1);
+
+  ESP_LOGI(TAG, "[BLE RUNTIME CONFIG] Free MSYS_1 blocks: %d", (int)os_msys_num_free());
+  ESP_LOGI(TAG, "[BLE CONFIG] Active MSYS1 Block Size: %d bytes", CONFIG_BT_NIMBLE_MSYS_1_BLOCK_SIZE);
+  start_advertising(); // start advertising
+  serial_print("[ble debug] stack synced & advertising started");
 }
 
 static void ble_app_on_sync(void) {
@@ -445,68 +421,61 @@ static void ble_background_task(void *pvParameters) {
  * Configures advertising parameters and starts broadcasting.
  */
 static void start_advertising(void) {
-    if (!ble_is_synced) return;
+  if (!ble_is_synced) return;
 
-    // debug line
-    serial_print("[BLE Debug] Entering start_advertising()");
-    
-    ble_gap_adv_stop(); // stop the advanced features
-    struct ble_hs_adv_fields fields; // start setting the fileds I need to set
-    std::memset(&fields, 0, sizeof(fields));
+  // debug line
+  serial_print("[BLE Debug] Entering start_advertising()");
 
-    fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
+  ble_gap_adv_stop();              // stop the advanced features
+  struct ble_hs_adv_fields fields; // start setting the fileds I need to set
+  std::memset(&fields, 0, sizeof(fields));
 
-    const char *name = ble_svc_gap_device_name();
-    if (name) {
-        fields.name = (uint8_t *)name;
-        fields.name_len = std::strlen(name);
-        fields.name_is_complete = 1;
-    }
+  fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
 
-    int rc = ble_gap_adv_set_fields(&fields);
-    if (rc != 0) {
-        ESP_LOGE(TAG, "[BLE Error] Failed to set adv fields, rc = %d", rc);
-        return;
-    }
+  const char *name = ble_svc_gap_device_name();
+  if (name) {
+    fields.name = (uint8_t *)name;
+    fields.name_len = std::strlen(name);
+    fields.name_is_complete = 1;
+  }
 
-    // Set scan response fields to include our custom 128-bit data transfer service UUID
-    struct ble_hs_adv_fields rsp_fields;
-    std::memset(&rsp_fields, 0, sizeof(rsp_fields));
-    rsp_fields.uuids128 = (ble_uuid128_t *)&uuid_service_data;
-    rsp_fields.num_uuids128 = 1;
-    rsp_fields.uuids128_is_complete = 1;
-    // check our setup so we fail quickly
-    rc = ble_gap_adv_rsp_set_fields(&rsp_fields);
-    if (rc != 0) {
-        ESP_LOGW(TAG, "[BLE Warning] Failed to set scan response fields, rc = %d", rc);
-    }
+  int rc = ble_gap_adv_set_fields(&fields);
+  if (rc != 0) {
+    ESP_LOGE(TAG, "[BLE Error] Failed to set adv fields, rc = %d", rc);
+    return;
+  }
 
-    struct ble_gap_adv_params adv_params;
-    std::memset(&adv_params, 0, sizeof(adv_params));
-    adv_params.conn_mode = BLE_GAP_CONN_MODE_UND;
-    adv_params.disc_mode = BLE_GAP_DISC_MODE_GEN;
+  // Set scan response fields to include our custom 128-bit data transfer service UUID
+  struct ble_hs_adv_fields rsp_fields;
+  std::memset(&rsp_fields, 0, sizeof(rsp_fields));
+  rsp_fields.uuids128 = (ble_uuid128_t *)&uuid_service_data;
+  rsp_fields.num_uuids128 = 1;
+  rsp_fields.uuids128_is_complete = 1;
+  // check our setup so we fail quickly
+  rc = ble_gap_adv_rsp_set_fields(&rsp_fields);
+  if (rc != 0) {
+    ESP_LOGW(TAG, "[BLE Warning] Failed to set scan response fields, rc = %d", rc);
+  }
 
-    rc = ble_gap_adv_start(
-        BLE_OWN_ADDR_PUBLIC,
-        NULL,
-        BLE_HS_FOREVER,
-        &adv_params,
-        gap_event_handler,
-        NULL
-    );
+  struct ble_gap_adv_params adv_params;
+  std::memset(&adv_params, 0, sizeof(adv_params));
+  adv_params.conn_mode = BLE_GAP_CONN_MODE_UND;
+  adv_params.disc_mode = BLE_GAP_DISC_MODE_GEN;
 
-    if (rc != 0) {
-        ESP_LOGE(TAG, "[BLE Error] Failed to start advertising, rc = %d", rc);
-    } else {
-        ESP_LOGI(TAG, "[BLE Debug] Advertising started cleanly with name and 128-bit UUIDs!");
-    }
+  rc = ble_gap_adv_start(BLE_OWN_ADDR_PUBLIC, NULL, BLE_HS_FOREVER, &adv_params, gap_event_handler, NULL);
+
+  if (rc != 0) {
+    ESP_LOGE(TAG, "[BLE Error] Failed to start advertising, rc = %d", rc);
+  } else {
+    ESP_LOGI(TAG, "[BLE Debug] Advertising started cleanly with name and 128-bit UUIDs!");
+  }
 }
 
 /**
  * Main initialization routine for BLE: sets up NVS, releases Classic BT memory,
  * configures security policies, registers GATT services, and launches background tasks.
  */
-void init_ble(void) { 
+void init_ble(void) {
   esp_log_level_set("*", ESP_LOG_VERBOSE);
   esp_log_level_set(TAG, ESP_LOG_VERBOSE);
   esp_log_level_set("INCIDENT_MANAGER", ESP_LOG_VERBOSE);
@@ -519,7 +488,7 @@ void init_ble(void) {
     nvs_flash_erase();
     nvs_flash_init();
   }
-  
+
   //release classic bluetooth memory since we are BLE_only (shouldn't be needed but has helped with stack canaries)
   esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
 
@@ -536,7 +505,7 @@ void init_ble(void) {
   ble_svc_gatt_init();
   int rc = ble_svc_gap_device_name_set(DEVICE_NAME);
   assert(rc == 0);
-  
+
   //configure the security manager settings for pairing and communication standards
   ble_hs_cfg.reset_cb = ble_app_on_reset;
   ble_hs_cfg.sync_cb = ble_app_on_sync;
@@ -555,14 +524,14 @@ void init_ble(void) {
 
   rc = ble_gatts_add_svcs(gatt_svr_svcs);
   assert(rc == 0);
-  
+
   vTaskDelay(pdMS_TO_TICKS(100));
 
   // debug tags
   ESP_LOGI(TAG, "[ble debug] Starting visible services.");
 
   // send task to FreeRTOS handling
-  nimble_port_freertos_init(nimble_host_task); 
+  nimble_port_freertos_init(nimble_host_task);
 
   // quietly queue remaining incidents in the sd card if we lost power
   queue_incident_folders("/sd");
@@ -614,7 +583,7 @@ void load_saved_devices(void) {
 /**
  * Saves connected MAC address to NVS flash storage.
  */
-void save_device_address(const char* macAddr) {
+void save_device_address(const char *macAddr) {
   if (macAddr == NULL || macAddr[0] == '\0') return;
 
   int existingIdx = -1;
@@ -671,20 +640,20 @@ void print_saved_devices(void) {
 /**
  * Encodes and sends a DeviceToApp protobuf response back to the phone via TX characteristic notifications.
  */
-static uint8_t send_device_to_app_response(const IDBC_DeviceToApp* response) {
+static uint8_t send_device_to_app_response(const IDBC_DeviceToApp *response) {
   if (!deviceConnected || !notificationsEnabled) return FALSE;
 
   // Allocate serialization buffer dynamically on the heap to prevent stack overflow
-  uint8_t* buffer = (uint8_t*)std::malloc(512);
+  uint8_t *buffer = (uint8_t *)std::malloc(512);
   if (buffer == NULL) return FALSE;
 
   pb_ostream_t stream = pb_ostream_from_buffer(buffer, 512);
   if (!pb_encode(&stream, IDBC_DeviceToApp_fields, response)) {
-    std::free(buffer); 
+    std::free(buffer);
     return FALSE;
   }
 
-  struct os_mbuf* om = ble_hs_mbuf_from_flat(buffer, stream.bytes_written);
+  struct os_mbuf *om = ble_hs_mbuf_from_flat(buffer, stream.bytes_written);
   std::free(buffer); // Free heap buffer immediately after flattening into mbuf
 
   if (om == NULL) return FALSE;
@@ -698,9 +667,9 @@ static uint8_t send_device_to_app_response(const IDBC_DeviceToApp* response) {
   vTaskDelay(pdMS_TO_TICKS(40));
   return TRUE;
 }
- 
 
-void notify_phone_of_event(uint32_t eventId, uint32_t distanceCm, uint32_t timeOffsetMs, uint32_t imageCount, uint32_t format) {
+void notify_phone_of_event(uint32_t eventId, uint32_t distanceCm, uint32_t timeOffsetMs, uint32_t imageCount,
+                           uint32_t format) {
   // Use static to keep large Nanopb structs off the stack
   static IDBC_DeviceToApp msg;
   msg = (IDBC_DeviceToApp)IDBC_DeviceToApp_init_default;
@@ -715,13 +684,12 @@ void notify_phone_of_event(uint32_t eventId, uint32_t distanceCm, uint32_t timeO
   send_device_to_app_response(&msg); // send event_notification protobuf message
 }
 
-
 /**
  * Processes incoming decoded Protocol Buffer (`AppToDevice`) requests from the application.
  * Handles image transfer requests, event transfer ACKs (which trigger SD folder wiping), 
  * metadata info requests, and device settings updates.
  */
-static void handle_protobuf_command(const IDBC_AppToDevice* appCmd) {
+static void handle_protobuf_command(const IDBC_AppToDevice *appCmd) {
   if (!deviceReady) { // are we locked out? if not then procede to connection
     ESP_LOGE(TAG, "[CRITICAL ERROR] Device was not ready to receive protobuf commands");
     return;
@@ -731,14 +699,14 @@ static void handle_protobuf_command(const IDBC_AppToDevice* appCmd) {
   switch (appCmd->which_payload) {
     // image transfer protobuf
     case IDBC_AppToDevice_image_transfer_request_tag: {
-      const IDBC_ImageTransferRequest* req = &appCmd->payload.image_transfer_request;
+      const IDBC_ImageTransferRequest *req = &appCmd->payload.image_transfer_request;
       // log it for debugging
       ESP_LOGI(TAG, "Proto Req: Transfer Image - Event ID: %lu", (unsigned long)req->event_id);
-      
+
       // find our target path is possible
-      const char* targetFolder = find_target_path(req->event_id);
+      const char *targetFolder = find_target_path(req->event_id);
       if (targetFolder == NULL || std::strlen(targetFolder) == 0) {
-      // report failure
+        // report failure
         ESP_LOGW(TAG, "[BLE Error] Failed to find target folder for Event ID %lu", (unsigned long)req->event_id);
         break;
       }
@@ -760,24 +728,25 @@ static void handle_protobuf_command(const IDBC_AppToDevice* appCmd) {
       }
       break;
     }
-    
+
     // event transfer success
     case IDBC_AppToDevice_event_transfer_ack_tag: {
-      const IDBC_EventTransferAck* ack = &appCmd->payload.event_transfer_ack;
+      const IDBC_EventTransferAck *ack = &appCmd->payload.event_transfer_ack;
       // see if we can't find the path for the folder we need to clear
-      const char* folderPath = find_target_path(ack->event_id);
-      if (folderPath == NULL || std::strlen(folderPath) == 0) { 
-        ESP_LOGW(TAG, "[BLE WARNING] Received ACK for Event ID %lu, but it wasn't found.", (unsigned long)ack->event_id);
+      const char *folderPath = find_target_path(ack->event_id);
+      if (folderPath == NULL || std::strlen(folderPath) == 0) {
+        ESP_LOGW(TAG, "[BLE WARNING] Received ACK for Event ID %lu, but it wasn't found.",
+                 (unsigned long)ack->event_id);
         break;
       }
 
       char folderPathCopy[64];
       std::snprintf(folderPathCopy, sizeof(folderPathCopy), "%s", folderPath);
-      
+
       // clear the event from our list
       remove_incident_node(ack->event_id);
       vTaskDelay(pdMS_TO_TICKS(50));
-        
+
       uint8_t deleted = FALSE; // semaphore issues
       for (int attempt = 0; attempt < 3 && deleted == FALSE; attempt++) {
         if (attempt > 0) vTaskDelay(pdMS_TO_TICKS(100));
@@ -798,7 +767,7 @@ static void handle_protobuf_command(const IDBC_AppToDevice* appCmd) {
 
     // request event information protobuf
     case IDBC_AppToDevice_event_info_request_tag: {
-      const IDBC_EventInfoRequest* infoReq = &appCmd->payload.event_info_request;
+      const IDBC_EventInfoRequest *infoReq = &appCmd->payload.event_info_request;
       // build details in local memory
       uint32_t imgCount = 0;
       uint32_t distanceCm = 0;
@@ -808,12 +777,12 @@ static void handle_protobuf_command(const IDBC_AppToDevice* appCmd) {
 
       // Safely look up cached image count from memory list with semaphore
       if (incidentMutex && xSemaphoreTake(incidentMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-        IncidentNode* current = pendingIncidentsHead;
+        IncidentNode *current = pendingIncidentsHead;
         while (current != NULL) {
           if (current->eventId == infoReq->event_id) {
             imgCount = current->imageCount;
             if (get_incident_event_metadata(current->folderPath, &distanceCm, &eventMs)) {
-              uint32_t nowMs = (uint32_t)(esp_timer_get_time() / 1000ULL);  // same stopwatch as millis()
+              uint32_t nowMs = (uint32_t)(esp_timer_get_time() / 1000ULL); // same stopwatch as millis()
               timeOffsetMs = (nowMs > eventMs) ? (nowMs - eventMs) : 0;
             } else {
               ESP_LOGW(TAG, "[BLE WARNING] No image metadata for event %lu", (unsigned long)infoReq->event_id);
@@ -832,16 +801,11 @@ static void handle_protobuf_command(const IDBC_AppToDevice* appCmd) {
         break;
       }
       // snag the details and send them back a log
-      ESP_LOGI(TAG, "[T#116] event %lu: distance=%lu cm, offset=%lu ms", (unsigned long)infoReq->event_id, (unsigned long)distanceCm, (unsigned long)timeOffsetMs);
-      
+      ESP_LOGI(TAG, "[T#116] event %lu: distance=%lu cm, offset=%lu ms", (unsigned long)infoReq->event_id,
+               (unsigned long)distanceCm, (unsigned long)timeOffsetMs);
+
       // send details back to phone
-      notify_phone_of_event(
-        infoReq->event_id, 
-        distanceCm, 
-        timeOffsetMs, 
-        imgCount, 
-        IDBC_ImageFormat_IMAGE_FORMAT_JPEG
-      );
+      notify_phone_of_event(infoReq->event_id, distanceCm, timeOffsetMs, imgCount, IDBC_ImageFormat_IMAGE_FORMAT_JPEG);
       break;
     }
 
@@ -853,9 +817,9 @@ static void handle_protobuf_command(const IDBC_AppToDevice* appCmd) {
       break;
     }
 
-    // Clock response stub: disabled until the time sync protocol is approved
-    // (needs the v0.3.3 generated files)
-    /*
+      // Clock response stub: disabled until the time sync protocol is approved
+      // (needs the v0.3.3 generated files)
+      /*
     case IDBC_AppToDevice_app_time_response_tag: {
       const IDBC_AppTimeResponse* t = &appCmd->payload.app_time_response;
       ESP_LOGI(TAG, "App time: %02lu:%02lu:%02lu",
@@ -892,7 +856,7 @@ static void abort_transfer_state(uint8_t dropQueuedRequests) {
  * Incremental, non-blocking task loop handler to process queued image transfers one chunk at a time.
  */
 
- // WARNING it is a beefy method and probably could be split up just fine...
+// WARNING it is a beefy method and probably could be split up just fine...
 void handle_pending_bluetooth_tasks(void) {
   if (!deviceReady) return;
 
@@ -921,13 +885,13 @@ void handle_pending_bluetooth_tasks(void) {
           struct dirent *entry;
           uint32_t imgIdx = 0;
           char *foundPath = NULL;
-          
+
           while ((entry = readdir(dir)) != NULL) {
             if (entry->d_type == DT_REG) {
               if (std::strstr(entry->d_name, ".jpg") != NULL || std::strstr(entry->d_name, ".png") != NULL) {
                 if (imgIdx == reqItem.startImage) {
                   // Dynamically allocate path buffer to completely bypass GCC format-truncation checks
-                  foundPath = (char*)std::malloc(MAX_PATH_LEN * 2);
+                  foundPath = (char *)std::malloc(MAX_PATH_LEN * 2);
                   if (foundPath != NULL) {
                     std::snprintf(foundPath, MAX_PATH_LEN * 2, "%s/%s", reqItem.targetFolder, entry->d_name);
                   }
@@ -957,10 +921,10 @@ void handle_pending_bluetooth_tasks(void) {
                 infoMsg.payload.image_info.image_index = reqItem.startImage;
                 infoMsg.payload.image_info.image_size_bytes = (uint32_t)fileSize;
                 infoMsg.payload.image_info.total_chunks = calculateTotalChunks(fileSize);
-                
+
                 send_device_to_app_response(&infoMsg);
                 vTaskDelay(pdMS_TO_TICKS(30));
-                
+
                 // initialize active stream context so we can send chunks
                 activeStream.eventId = reqItem.eventId;
                 std::snprintf(activeStream.folderPath, sizeof(activeStream.folderPath), "%s", reqItem.targetFolder);
@@ -983,7 +947,7 @@ void handle_pending_bluetooth_tasks(void) {
   }
 
   // If a stream is active, transmit ONE chunk when the pacing interval permits
- if (activeStream.active) {
+  if (activeStream.active) {
     if (!deviceConnected) {
       if (activeStream.file) std::fclose(activeStream.file);
       std::memset(&activeStream, 0, sizeof(activeStream));
@@ -1000,7 +964,7 @@ void handle_pending_bluetooth_tasks(void) {
       std::fseek(activeStream.file, 0, SEEK_END);
       long fileSize = std::ftell(activeStream.file);
 
-        // ensure we don't read past the end of the file
+      // ensure we don't read past the end of the file
       if (byteOffset < (size_t)fileSize) {
         size_t bytesToRead = IMAGE_CHUNK_DATA_SIZE;
         if (byteOffset + bytesToRead > (size_t)fileSize) {
@@ -1016,15 +980,18 @@ void handle_pending_bluetooth_tasks(void) {
         static IDBC_DeviceToApp resp;
 
         // build the chunk message and send it
-        if (buildImageChunkFromWindow(chunkWindowBuf, bytesRead, activeStream.eventId, activeStream.currentImageIndex, activeStream.currentChunk, activeStream.totalChunks, &chunkMsg)) {
+        if (buildImageChunkFromWindow(chunkWindowBuf, bytesRead, activeStream.eventId, activeStream.currentImageIndex,
+                                      activeStream.currentChunk, activeStream.totalChunks, &chunkMsg)) {
           resp = (IDBC_DeviceToApp)IDBC_DeviceToApp_init_default;
           resp.which_payload = IDBC_DeviceToApp_image_chunk_tag;
           resp.payload.image_chunk = chunkMsg;
-          
+
           // Send directly; send_device_to_app_response manages its own msys blocking/waiting safely
           send_device_to_app_response(&resp);
           // log it
-          ESP_LOGI(TAG, "[BLE Stream] Sent chunk %lu/%lu for Event %lu, Image %lu", (unsigned long)activeStream.currentChunk, (unsigned long)activeStream.totalChunks, (unsigned long)activeStream.eventId, (unsigned long)activeStream.currentImageIndex);
+          ESP_LOGI(TAG, "[BLE Stream] Sent chunk %lu/%lu for Event %lu, Image %lu",
+                   (unsigned long)activeStream.currentChunk, (unsigned long)activeStream.totalChunks,
+                   (unsigned long)activeStream.eventId, (unsigned long)activeStream.currentImageIndex);
         }
 
         // Only increment AFTER attempting to send the chunk
@@ -1047,7 +1014,7 @@ void handle_pending_bluetooth_tasks(void) {
               if (entry->d_type == DT_REG) {
                 if (std::strstr(entry->d_name, ".jpg") != NULL || std::strstr(entry->d_name, ".png") != NULL) {
                   if (imgIdx == targetNextImage) {
-                    nextPath = (char*)std::malloc(MAX_PATH_LEN * 2);
+                    nextPath = (char *)std::malloc(MAX_PATH_LEN * 2);
                     if (nextPath != NULL) {
                       std::snprintf(nextPath, MAX_PATH_LEN * 2, "%s/%s", activeStream.folderPath, entry->d_name);
                     }
@@ -1077,7 +1044,7 @@ void handle_pending_bluetooth_tasks(void) {
                 nextInfoMsg.payload.image_info.image_index = targetNextImage;
                 nextInfoMsg.payload.image_info.image_size_bytes = (uint32_t)nextSize;
                 nextInfoMsg.payload.image_info.total_chunks = (uint32_t)nextTotalChunks;
-                
+
                 send_device_to_app_response(&nextInfoMsg);
                 vTaskDelay(pdMS_TO_TICKS(30));
 
@@ -1107,32 +1074,33 @@ void handle_pending_bluetooth_tasks(void) {
  * Test method to help run transfer acknowledgments/simulations (associated with button)
  */
 void runTransferTest(uint32_t num, uint8_t counter) {
-  // refresh the list of incidents because we want to ensure its fresh and nothing broke when adding 
+  // refresh the list of incidents because we want to ensure its fresh and nothing broke when adding
   refresh_list();
-    
+
   if (counter == TRUE) { // can either do all incidents transfering
     int count = 0;
     ESP_LOGI(TAG, "[BLE TEST] Queuing transfer test for %d incidents...", (int)num);
-        // send EVERYTHING
+    // send EVERYTHING
     if (incidentMutex && xSemaphoreTake(incidentMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
-      IncidentNode* current = pendingIncidentsHead;
+      IncidentNode *current = pendingIncidentsHead;
       while (current != NULL) {
-        if (count >= (int)num) { 
-          break; 
+        if (count >= (int)num) {
+          break;
         }
-            
+
         // Enqueue instead of calling stream_incident_images directly to bypass an element of the stack and avoid potential stack overflow issues
         PendingImageRequest reqItem;
         reqItem.active = TRUE;
         reqItem.eventId = current->eventId;
         reqItem.startImage = 0;
         reqItem.startChunk = 0;
-        std::snprintf(reqItem.targetFolder, sizeof(reqItem.targetFolder), "%.*s", (int)(sizeof(reqItem.targetFolder) - 1), current->folderPath);
+        std::snprintf(reqItem.targetFolder, sizeof(reqItem.targetFolder), "%.*s",
+                      (int)(sizeof(reqItem.targetFolder) - 1), current->folderPath);
 
         if (bleImageReqQueue && xQueueSend(bleImageReqQueue, &reqItem, 0) == pdTRUE) {
           ESP_LOGI(TAG, "[BLE TEST] Queued Event ID %lu for transfer", (unsigned long)current->eventId);
         }
-            
+
         count++;
         current = current->next;
       }
@@ -1140,10 +1108,10 @@ void runTransferTest(uint32_t num, uint8_t counter) {
     }
   } else { // do a specific event
     ESP_LOGI(TAG, "[BLE TEST] Queuing transfer test for specific Event ID %lu...", (unsigned long)num);
-        
+
     if (incidentMutex && xSemaphoreTake(incidentMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
       // get all of our information
-      IncidentNode* current = pendingIncidentsHead; 
+      IncidentNode *current = pendingIncidentsHead;
       while (current != NULL) {
         if (current->eventId == num) {
           PendingImageRequest reqItem;
@@ -1151,7 +1119,8 @@ void runTransferTest(uint32_t num, uint8_t counter) {
           reqItem.eventId = current->eventId;
           reqItem.startImage = 0;
           reqItem.startChunk = 0;
-          std::snprintf(reqItem.targetFolder, sizeof(reqItem.targetFolder), "%.*s", (int)(sizeof(reqItem.targetFolder) - 1), current->folderPath);
+          std::snprintf(reqItem.targetFolder, sizeof(reqItem.targetFolder), "%.*s",
+                        (int)(sizeof(reqItem.targetFolder) - 1), current->folderPath);
 
           // add it to the queue to be handled asap
           if (bleImageReqQueue && xQueueSend(bleImageReqQueue, &reqItem, 0) == pdTRUE) {
