@@ -17,6 +17,10 @@ extern void serial_print(const char* str);
 // Global Linked List Head Pointer
 IncidentNode *pendingIncidentsHead = NULL;
 
+#undef ESP_LOGI
+#undef ESP_LOGW
+#undef ESP_LOGE
+
 #define ESP_LOGI(tag, format, ...) { char buf[360]; snprintf(buf, sizeof(buf), "[INFO] " format, ##__VA_ARGS__); serial_print(buf); }
 #define ESP_LOGW(tag, format, ...) { char buf[360]; snprintf(buf, sizeof(buf), "[WARN] " format, ##__VA_ARGS__); serial_print(buf); }
 #define ESP_LOGE(tag, format, ...) { char buf[360]; snprintf(buf, sizeof(buf), "[ERROR] " format, ##__VA_ARGS__); serial_print(buf); }
