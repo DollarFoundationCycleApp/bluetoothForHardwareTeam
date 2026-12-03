@@ -17,6 +17,9 @@
  */
 #include "BLEHandler.h" // attempted to move all the includes into the .h
 
+#include "IncidentManager.h"
+#include "ImageChunker.h"
+#include "MemStats.h"
 #include "sdkconfig.h"
 
 // --- Nanopb Includes ---
@@ -158,8 +161,10 @@ static int rx_characteristic_access_cb(uint16_t conn_handle, uint16_t attr_handl
                                        void *arg);
 static int gap_event_handler(struct ble_gap_event *event, void *arg);
 static void start_advertising(void);
-static void handle_protobuf_command(const IDBC_AppToDevice *appCmd);
-static uint8_t send_device_to_app_response(const IDBC_DeviceToApp *response);
+static void handle_protobuf_command(const IDBC_AppToDevice* appCmd);
+static uint8_t send_device_to_app_response(const IDBC_DeviceToApp* response);
+static void abort_transfer_state(uint8_t dropQueuedRequests);
+
 
 // HID characteristic and descriptor callbacks
 static int hid_info_access_cb(uint16_t handle, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg) {
@@ -396,9 +401,17 @@ static void ble_app_on_reset(int reason) {
  * Yielding is necessary and it should be pinned to a core that doesn't run the detection algorithim.
  */
 static void ble_background_task(void *pvParameters) {
+  uint8_t wasConnected = FALSE;
   while (true) {
+    if (deviceConnected && !wasConnected) {
+      MEMSTAT_SNAPSHOT("connected");
+    }
+    wasConnected = deviceConnected;
     if (deviceConnected && notificationsEnabled) {
       handle_pending_bluetooth_tasks();
+    } else {
+      // Phone gone or unsubscribed: never resume a stale stream later.
+      abort_transfer_state(!deviceConnected);
     }
     vTaskDelay(pdMS_TO_TICKS(15)); // Yield generously to keep assigned Core free
   }
@@ -747,6 +760,8 @@ static void handle_protobuf_command(const IDBC_AppToDevice *appCmd) {
       } else {
         ESP_LOGE(TAG, "[SD ERROR] Failed to delete folder. Files may still be active or locked.");
       }
+      MEMSTAT_SNAPSHOT("after ack wipe");
+      MEMSTAT_STACK();
       break;
     }
 
@@ -815,6 +830,25 @@ static void handle_protobuf_command(const IDBC_AppToDevice *appCmd) {
     default:
       ESP_LOGE(TAG, "ERROR Unexpected protobuf command received: %d", appCmd->which_payload);
       break;
+  }
+}
+
+
+static void abort_transfer_state(uint8_t dropQueuedRequests) {
+  if (activeStream.active) {
+    ESP_LOGW(TAG, "[BLE Stream] Aborted active stream for Event %lu (connection lost or notifications off)",
+             (unsigned long)activeStream.eventId);
+  }
+  if (activeStream.file) {
+    std::fclose(activeStream.file);
+  }
+  std::memset(&activeStream, 0, sizeof(activeStream));
+
+  // Requests queued for a phone that is gone shouldn't start on reconnect.
+  if (dropQueuedRequests && bleImageReqQueue) {
+    PendingImageRequest stale;
+    while (xQueueReceive(bleImageReqQueue, &stale, 0) == pdTRUE) {
+    }
   }
 }
 
@@ -900,8 +934,8 @@ void handle_pending_bluetooth_tasks(void) {
                 activeStream.file = f;
                 activeStream.lastChunkSendMs = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
                 activeStream.active = TRUE;
-                ESP_LOGI(TAG, "[BLE Stream] Started streaming Event %lu, Image %lu", (unsigned long)reqItem.eventId,
-                         (unsigned long)reqItem.startImage);
+                ESP_LOGI(TAG, "[BLE Stream] Started streaming Event %lu, Image %lu", (unsigned long)reqItem.eventId, (unsigned long)reqItem.startImage);
+                MEMSTAT_SNAPSHOT("transfer start");
               } else {
                 std::fclose(f);
               }
@@ -1022,8 +1056,9 @@ void handle_pending_bluetooth_tasks(void) {
               }
             }
           }
-
           // whew final done... might want to split this one up soon
+          MEMSTAT_SNAPSHOT("transfer done");
+          MEMSTAT_STACK();
           ESP_LOGI(TAG, "[BLE Stream] Completed all images for Event %lu", (unsigned long)activeStream.eventId);
           std::memset(&activeStream, 0, sizeof(activeStream));
         }

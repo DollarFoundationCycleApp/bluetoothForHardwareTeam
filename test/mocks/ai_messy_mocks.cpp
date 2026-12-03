@@ -78,6 +78,14 @@ BaseType_t xQueueReceive(QueueHandle_t xQueue, void *pvBuffer, TickType_t xTicks
   return pdTRUE;
 }
 
+//memStat stub
+void mem_stats_print(const char *tag) {
+  (void)tag;
+}
+
+void mem_stats_print_stack(void) {
+}
+
 // --- Timer stub ---
 int64_t esp_timer_get_time(void) {
   struct timeval tv;

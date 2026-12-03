@@ -15,9 +15,11 @@
 #include "detector.h"
 #include "BLEHandler.h"
 #include "IncidentManager.h"
+#include "MemStats.h"
 #include "IBDC_v0.3.2.pb.h"
 
-#define AUSTIN_COMPILES 0 // for jacob its 0 for austin its 1.
+#define AUSTIN_COMPILES 1 // for jacob its 0 for austin its 1.
+#define ENABLE_CAMERA 1   // 0 = skip camera (BLE/log testing), 1 = normal
 
 // Forward declarations for BLE symbols in Bluetooth
 extern uint8_t deviceConnected;
@@ -26,7 +28,7 @@ void notify_phone_of_event(uint32_t eventId, uint32_t distanceCm, uint32_t timeO
 //Button
 const int buttonPin = 4;
 unsigned long lastButtonPressMs = 0;
-const unsigned long debounceDelayMs = 200; // 200ms debounce
+const unsigned long debounceDelayMs = AUSTIN_COMPILES ? 2000 : 200; // 200ms debounce
 //uint32_t testEventId = 1; //100;
 
 
@@ -67,6 +69,7 @@ float distanceInch;
 
 // Camera status variable
 bool camera_status = false;
+static uint32_t cameraRetryAfterMs = 0;
 
 // LED state
 #define RED_LED_DURATION_MS 1000
@@ -206,16 +209,20 @@ void appendToCSV(const char *fileName, const char *data) {
 // Captures a frame into a heap-allocated buffer (PSRAM preferred, DRAM fallback).
 // Caller must free with free() when done.
 uint8_t *photo_capture(size_t *outLen) {
+  *outLen = 0;
+  if (millis() < cameraRetryAfterMs) return nullptr;
   // Retry up to 3 times — esp_camera_fb_get() can return NULL transiently
   // when the camera driver's DMA buffer is mid-swap. A short yield is enough.
   camera_fb_t *fb = nullptr;
   for (int attempt = 0; attempt < 3 && !fb; attempt++) {
     if (attempt > 0) vTaskDelay(pdMS_TO_TICKS(30));
+    uint32_t t0 = millis();
     fb = esp_camera_fb_get();
+    if (!fb && millis() - t0 > 1000) break;
   }
   if (!fb) {
-    writeLog(millis(), "ERR", "camera frame buffer unavailable"); // this is one of the reasons for the empty recordedData
-    *outLen = 0;
+    cameraRetryAfterMs = millis() + 30000;
+    writeLog(millis(), "ERR", "camera frame buffer unavailable");
     return nullptr;
   }
 
@@ -609,9 +616,13 @@ if (AUSTIN_COMPILES == 0) {
   digitalWrite(greenLEDPin, HIGH);
 
   // initialize camera
-  CameraParameters(); // this function does the bulk of the camera setup
-  camera_status = true; // camera status set to true
-  Serial.println("Camera OK!"); // show through serial monitor that camera is working
+  #if ENABLE_CAMERA
+    CameraParameters(); // this function does the bulk of the camera setup
+    camera_status = true; // camera status set to true
+    Serial.println("Camera OK!"); // show through serial monitor that camera is working
+  #else
+    Serial.println("Camera disabled for testing");
+  #endif
 
   // initialize SD card
   // Must explicitly set SPI pins — default SPI pins (MOSI=11, SCK=12, MISO=13)
@@ -677,9 +688,12 @@ if (AUSTIN_COMPILES == 0) {
   digitalWrite(greenLEDPin,  HIGH);
 
   init_ble();
+  Serial.printf("PSRAM: %lu bytes\n", (unsigned long)ESP.getPsramSize());
+  MEMSTAT_SNAPSHOT("boot");
 }
 
 void loop() {
+  static uint32_t dropCount = 0, lastDropPrintMs = 0;
   // Clears the trigPin
   digitalWrite(trigPin, LOW);
   delayMicroseconds(2);
@@ -709,12 +723,12 @@ void loop() {
   cmd.measurement.distanceInch = distanceInch;
   cmd.measurement.timestamp    = millis();
   if (xQueueSend(storageQueue, &cmd, 0) != pdTRUE) {
-    Serial.println("Storage queue full, measurement dropped!");
-    StorageCmd logCmd;
-    logCmd.type = CMD_LOG_EVENT;
-    logCmd.logEvent.timestamp = millis();
-    snprintf(logCmd.logEvent.msg, sizeof(logCmd.logEvent.msg), "queue full, msmt dropped");
-    xQueueSend(storageQueue, &logCmd, 0);
+    dropCount++;
+    if (millis() - lastDropPrintMs >= 1000) {
+      Serial.printf("Storage queue full: %lu measurements dropped\n", (unsigned long)dropCount);
+      dropCount = 0;
+      lastDropPrintMs = millis();
+    }
   }
 
   // Update status LEDs
@@ -759,10 +773,11 @@ void loop() {
                 millis(),                                // time_offset_ms
                 1,                                       // image_count
                 IDBC_ImageFormat_IMAGE_FORMAT_JPEG       // image_format
-            ); // */
+            );
+            // */
             // /*
             // Test image transfer over proto
-            runTransferTest((uint32_t)11, (uint8_t)0);
+            //runTransferTest((uint32_t)11, (uint8_t)0);
             // */
         } else {
             Serial.println("Button pressed, but BLE is not connected!");
