@@ -161,10 +161,9 @@ static int rx_characteristic_access_cb(uint16_t conn_handle, uint16_t attr_handl
                                        void *arg);
 static int gap_event_handler(struct ble_gap_event *event, void *arg);
 static void start_advertising(void);
-static void handle_protobuf_command(const IDBC_AppToDevice* appCmd);
-static uint8_t send_device_to_app_response(const IDBC_DeviceToApp* response);
+static void handle_protobuf_command(const IDBC_AppToDevice *appCmd);
+static uint8_t send_device_to_app_response(const IDBC_DeviceToApp *response);
 static void abort_transfer_state(uint8_t dropQueuedRequests);
-
 
 // HID characteristic and descriptor callbacks
 static int hid_info_access_cb(uint16_t handle, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg) {
@@ -833,7 +832,6 @@ static void handle_protobuf_command(const IDBC_AppToDevice *appCmd) {
   }
 }
 
-
 static void abort_transfer_state(uint8_t dropQueuedRequests) {
   if (activeStream.active) {
     ESP_LOGW(TAG, "[BLE Stream] Aborted active stream for Event %lu (connection lost or notifications off)",
@@ -934,7 +932,8 @@ void handle_pending_bluetooth_tasks(void) {
                 activeStream.file = f;
                 activeStream.lastChunkSendMs = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
                 activeStream.active = TRUE;
-                ESP_LOGI(TAG, "[BLE Stream] Started streaming Event %lu, Image %lu", (unsigned long)reqItem.eventId, (unsigned long)reqItem.startImage);
+                ESP_LOGI(TAG, "[BLE Stream] Started streaming Event %lu, Image %lu", (unsigned long)reqItem.eventId,
+                         (unsigned long)reqItem.startImage);
                 MEMSTAT_SNAPSHOT("transfer start");
               } else {
                 std::fclose(f);

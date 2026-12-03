@@ -10,9 +10,9 @@
 #include <unistd.h>
 
 #define TAG "INCIDENT_MANAGER"
-#define CSV_MATCH_TOLERANCE_MS 100   // rows are ~20-55 ms apart
-#define INCIDENT_BASE_PATH "/sd"  // Same mount point the startup scan uses
-extern void serial_print(const char* str);
+#define CSV_MATCH_TOLERANCE_MS 100 // rows are ~20-55 ms apart
+#define INCIDENT_BASE_PATH "/sd"   // Same mount point the startup scan uses
+extern void serial_print(const char *str);
 
 // Global Linked List Head Pointer
 IncidentNode *pendingIncidentsHead = NULL;
@@ -21,9 +21,24 @@ IncidentNode *pendingIncidentsHead = NULL;
 #undef ESP_LOGW
 #undef ESP_LOGE
 
-#define ESP_LOGI(tag, format, ...) { char buf[360]; snprintf(buf, sizeof(buf), "[INFO] " format, ##__VA_ARGS__); serial_print(buf); }
-#define ESP_LOGW(tag, format, ...) { char buf[360]; snprintf(buf, sizeof(buf), "[WARN] " format, ##__VA_ARGS__); serial_print(buf); }
-#define ESP_LOGE(tag, format, ...) { char buf[360]; snprintf(buf, sizeof(buf), "[ERROR] " format, ##__VA_ARGS__); serial_print(buf); }
+#define ESP_LOGI(tag, format, ...)                                                                                     \
+  {                                                                                                                    \
+    char buf[360];                                                                                                     \
+    snprintf(buf, sizeof(buf), "[INFO] " format, ##__VA_ARGS__);                                                       \
+    serial_print(buf);                                                                                                 \
+  }
+#define ESP_LOGW(tag, format, ...)                                                                                     \
+  {                                                                                                                    \
+    char buf[360];                                                                                                     \
+    snprintf(buf, sizeof(buf), "[WARN] " format, ##__VA_ARGS__);                                                       \
+    serial_print(buf);                                                                                                 \
+  }
+#define ESP_LOGE(tag, format, ...)                                                                                     \
+  {                                                                                                                    \
+    char buf[360];                                                                                                     \
+    snprintf(buf, sizeof(buf), "[ERROR] " format, ##__VA_ARGS__);                                                      \
+    serial_print(buf);                                                                                                 \
+  }
 
 /**
  * Helper function to securely build child paths without buffer overflow or truncation
@@ -64,14 +79,14 @@ static uint8_t build_child_path(char *dest, size_t dest_size, const char *parent
  * Nobody else can see this list until it is swapped in.
  * Duplicate event IDs are skipped.
  */
-static void list_insert(IncidentNode** head, uint32_t eventId, const char* fullPath, uint32_t imageCount) {
-  for (IncidentNode* cur = *head; cur != NULL; cur = cur->next) {
+static void list_insert(IncidentNode **head, uint32_t eventId, const char *fullPath, uint32_t imageCount) {
+  for (IncidentNode *cur = *head; cur != NULL; cur = cur->next) {
     if (cur->eventId == eventId) {
       return;
     }
   }
 
-  IncidentNode* newNode = (IncidentNode*)malloc(sizeof(IncidentNode));
+  IncidentNode *newNode = (IncidentNode *)malloc(sizeof(IncidentNode));
   if (newNode == NULL) {
     ESP_LOGE(TAG, "Malloc failed for new incident node!");
     return;
@@ -84,17 +99,17 @@ static void list_insert(IncidentNode** head, uint32_t eventId, const char* fullP
   newNode->next = *head;
   *head = newNode;
 
-  ESP_LOGI(TAG, "Queued incident folder: %s [EventId: %lu, Images: %lu]",
-           fullPath, (unsigned long)eventId, (unsigned long)imageCount);
+  ESP_LOGI(TAG, "Queued incident folder: %s [EventId: %lu, Images: %lu]", fullPath, (unsigned long)eventId,
+           (unsigned long)imageCount);
 }
 
 /**
  * Frees every node in a list. Used for the old list after a swap, or to
  * discard a scan that could not be installed.
  */
-static void free_list(IncidentNode* head) {
+static void free_list(IncidentNode *head) {
   while (head != NULL) {
-    IncidentNode* next = head->next;
+    IncidentNode *next = head->next;
     free(head);
     head = next;
   }
@@ -105,7 +120,7 @@ static void free_list(IncidentNode* head) {
  * Returns TRUE if the base folder could be opened (even if it held no
  * incidents), FALSE if it could not be opened at all.
  */
-static uint8_t scan_incident_folders_into(const char* baseFolderPath, IncidentNode** head) {
+static uint8_t scan_incident_folders_into(const char *baseFolderPath, IncidentNode **head) {
   DIR *dir = opendir(baseFolderPath);
   if (dir == NULL) {
     ESP_LOGW(TAG, "Failed to open base folder for scanning: %s", baseFolderPath);
@@ -153,17 +168,17 @@ static uint8_t scan_incident_folders_into(const char* baseFolderPath, IncidentNo
 /**
  * Scan and add incident folders to the shared list (used at startup).
  */
-void queue_incident_folders(const char* baseFolderPath) {
-  IncidentNode* scanned = NULL;
+void queue_incident_folders(const char *baseFolderPath) {
+  IncidentNode *scanned = NULL;
   if (!scan_incident_folders_into(baseFolderPath, &scanned)) {
     return;
   }
 
   if (incidentMutex && xSemaphoreTake(incidentMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
     while (scanned != NULL) {
-      IncidentNode* next = scanned->next;
+      IncidentNode *next = scanned->next;
       uint8_t exists = FALSE;
-      for (IncidentNode* cur = pendingIncidentsHead; cur != NULL; cur = cur->next) {
+      for (IncidentNode *cur = pendingIncidentsHead; cur != NULL; cur = cur->next) {
         if (cur->eventId == scanned->eventId) {
           exists = TRUE;
           break;
@@ -224,8 +239,8 @@ uint8_t remove_incident_node(uint32_t event_id) {
  * half-built list. If the SD card can't be read at all, the old list is kept.
  */
 void refresh_list(void) {
-  const char* bases[] = { INCIDENT_BASE_PATH, "/", "./", "" };
-  IncidentNode* fresh = NULL;
+  const char *bases[] = {INCIDENT_BASE_PATH, "/", "./", ""};
+  IncidentNode *fresh = NULL;
   uint8_t anyOpened = FALSE;
 
   for (size_t i = 0; i < sizeof(bases) / sizeof(bases[0]); i++) {
@@ -233,7 +248,7 @@ void refresh_list(void) {
       anyOpened = TRUE;
     }
     if (fresh != NULL) {
-      break;  // found incidents, so skip the fallback paths
+      break; // found incidents, so skip the fallback paths
     }
   }
 
@@ -243,7 +258,7 @@ void refresh_list(void) {
   }
 
   if (incidentMutex && xSemaphoreTake(incidentMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
-    IncidentNode* old = pendingIncidentsHead;
+    IncidentNode *old = pendingIncidentsHead;
     pendingIncidentsHead = fresh;
     xSemaphoreGive(incidentMutex);
     ESP_LOGI(TAG, "Refresh complete: swapped in rebuilt incident list");

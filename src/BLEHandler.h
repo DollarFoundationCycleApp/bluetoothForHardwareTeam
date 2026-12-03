@@ -12,7 +12,6 @@
 #include <cstring>
 #include <cstdio>
 
-
 // --- Constants ---
 #define MAX_SAVED_DEVICES 3
 #define MAC_STR_LEN 18
