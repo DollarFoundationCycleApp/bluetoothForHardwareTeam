@@ -43,6 +43,7 @@ NanoPB has a repository that will allow developers to convert a .proto file into
 There are a lot of libraries associated esp_idf system and the alternative is arduino libraries or less effective memory optimizations that'll possibly cause a crash.
 
 ## Sequence Diagrams
+
 Steps marked *(planned)* are the intended design and are not yet implemented.
 
 ### 1. Detecting and notifying (during a ride)
