@@ -116,6 +116,10 @@ uint8_t deviceReady = FALSE;
 uint8_t notificationsEnabled = FALSE;
 uint16_t current_conn_handle = 0;
 ActiveStreamContext activeStream = {0};
+static int64_t transferStartUs = 0;
+static uint32_t transferBytes  = 0;
+static uint32_t transferChunks = 0;
+static uint32_t transferImages = 0;
 
 // /*
 #if defined(__cplusplus)
@@ -913,6 +917,11 @@ void handle_pending_bluetooth_tasks(void) {
               std::fseek(f, 0, SEEK_SET);
 
               if (fileSize > 0 && fileSize <= 1024 * 512) {
+                // set up fields for tracking transfer time
+                transferStartUs = esp_timer_get_time();
+                transferBytes   = (uint32_t)fileSize;
+                transferChunks  = calculateTotalChunks(fileSize);
+                transferImages  = 1;
                 // send initial memory packet for app to be happy
                 static IDBC_DeviceToApp infoMsg;
                 infoMsg = (IDBC_DeviceToApp)IDBC_DeviceToApp_init_default;
@@ -1052,11 +1061,21 @@ void handle_pending_bluetooth_tasks(void) {
                 activeStream.currentChunk = 0;
                 activeStream.totalChunks = calculateTotalChunks(nextSize);
                 activeStream.file = f;
+                transferBytes  += (uint32_t)nextSize;
+                transferChunks += nextTotalChunks;
+                transferImages++;
                 return;
               }
             }
           }
           // whew final done... might want to split this one up soon
+          {
+            uint32_t durMs = (uint32_t)((esp_timer_get_time() - transferStartUs) / 1000);
+            uint32_t kbps  = durMs ? (uint32_t)(((uint64_t)transferBytes * 8) / durMs) : 0; // bits per ms = kbit/s
+            ESP_LOGI(TAG, "[XFER] event=%lu images=%lu bytes=%lu chunks=%lu duration_ms=%lu kbps=%lu",
+                    (unsigned long)activeStream.eventId, (unsigned long)transferImages, (unsigned long)transferBytes,
+                    (unsigned long)transferChunks, (unsigned long)durMs, (unsigned long)kbps);
+          }
           MEMSTAT_SNAPSHOT("transfer done");
           MEMSTAT_STACK();
           ESP_LOGI(TAG, "[BLE Stream] Completed all images for Event %lu", (unsigned long)activeStream.eventId);
